@@ -1,0 +1,50 @@
+# Render Blueprint for the ENA backend API.
+# Deploy this alongside the Vercel-hosted React frontend.
+services:
+  - type: web
+    name: ena-api
+    runtime: node
+    region: oregon
+    plan: starter # Avoid free-tier sleep so NOWPayments IPNs are never delayed
+    buildCommand: npm --prefix functions run build
+    startCommand: node functions/lib/server.js
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "10000"
+      - key: NOWPAYMENTS_SANDBOX
+        value: "true" # Set to "false" for live production payments
+      - key: ALLOWED_ORIGINS
+        sync: false # e.g. https://your-app.vercel.app,http://localhost:5173,http://127.0.0.1:5173
+      - key: PUBLIC_API_BASE_URL
+        sync: false # e.g. https://ena-api.onrender.com/api
+      - key: FIREBASE_SERVICE_ACCOUNT_JSON
+        sync: false # Paste contents of functions/service-account.json
+      - key: NOWPAYMENTS_API_KEY
+        sync: false
+      - key: NOWPAYMENTS_IPN_SECRET
+        sync: false
+      - key: NOWPAYMENTS_EMAIL
+        sync: false
+      - key: NOWPAYMENTS_PASSWORD
+        sync: false
+      - key: NOWPAYMENTS_PAYOUT_TOTP_SECRET
+        sync: false
+      - key: IP_HASH_SALT
+        generateValue: true
+      - key: CRON_SECRET
+        generateValue: true
+
+jobs:
+  - name: ena-reconciliation
+    runtime: node
+    schedule: "0 */6 * * *"
+    buildCommand: "true"
+    startCommand: >
+      curl -fsS -X POST "$RENDER_EXTERNAL_URL/internal/reconcile"
+      -H "Authorization: Bearer $CRON_SECRET"
+    envVars:
+      - key: CRON_SECRET
+        sync: false # Must match the CRON_SECRET on ena-api

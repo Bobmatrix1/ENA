@@ -1,0 +1,201 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  /* ENA Signature Palette */
+  --color-burgundy: #800020;
+  --color-gold: #D4AF72;
+  --color-charcoal: #15151D;
+  --color-pearl: #F8F5F2;
+  --color-dusty-rose: #E8B8C4;
+  --color-emerald-teal: #247F75;
+}
+
+@layer base {
+  :root {
+    --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+    /* Light Liquid Glass tokens — Pearl White + Royal Burgundy */
+    --bg-base: #F8F5F2;
+    --bg-aurora-1: rgba(128, 0, 32, 0.14);
+    --bg-aurora-2: rgba(232, 184, 196, 0.34);
+    --bg-aurora-3: rgba(212, 175, 114, 0.18);
+    --glass-surface: rgba(248, 245, 242, 0.76);
+    --glass-surface-strong: rgba(248, 245, 242, 0.9);
+    --glass-surface-subtle: rgba(255, 255, 255, 0.58);
+    --glass-border: rgba(128, 0, 32, 0.18);
+    --glass-border-subtle: rgba(128, 0, 32, 0.10);
+    --glass-shadow: 0 20px 50px -24px rgba(21, 21, 29, 0.18), 0 0 0 1px rgba(212, 175, 114, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.92);
+    --text-primary: #800020;
+    --text-secondary: #5b3b44;
+    --text-muted: #78666c;
+    --accent-primary: #800020;
+    --accent-gold: #D4AF72;
+    --accent-glow: rgba(128, 0, 32, 0.24);
+  }
+
+  .dark {
+    /* Dark Liquid Glass tokens — Midnight Charcoal + Royal Burgundy + Gold */
+    --bg-base: #15151D;
+    --bg-aurora-1: rgba(128, 0, 32, 0.34);
+    --bg-aurora-2: rgba(232, 184, 196, 0.09);
+    --bg-aurora-3: rgba(212, 175, 114, 0.10);
+    --glass-surface: rgba(29, 28, 38, 0.68);
+    --glass-surface-strong: rgba(33, 31, 43, 0.88);
+    --glass-surface-subtle: rgba(41, 39, 51, 0.48);
+    --glass-border: rgba(212, 175, 114, 0.22);
+    --glass-border-subtle: rgba(232, 184, 196, 0.12);
+    --glass-shadow: 0 24px 60px -26px rgba(0, 0, 0, 0.78), 0 0 0 1px rgba(212, 175, 114, 0.08), inset 0 1px 0 rgba(248, 245, 242, 0.07);
+    --text-primary: #F8F5F2;
+    --text-secondary: #e5dcd9;
+    --text-muted: #b8a9ad;
+    --accent-primary: #D4AF72;
+    --accent-gold: #D4AF72;
+    --accent-glow: rgba(212, 175, 114, 0.26);
+  }
+
+  html,
+  body {
+    font-family: var(--font-sans);
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    min-height: 100%;
+    overflow-x: hidden;
+  }
+
+  .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Liquid Glass ambient background mesh */
+.liquid-canvas {
+  position: relative;
+  min-height: 100vh;
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(60rem 36rem at 8% -6%, var(--bg-aurora-1), transparent 62%),
+    radial-gradient(50rem 34rem at 92% 4%, var(--bg-aurora-2), transparent 60%),
+    radial-gradient(46rem 34rem at 52% 106%, var(--bg-aurora-3), transparent 62%);
+  background-attachment: fixed;
+}
+
+/* Controlled glass surfaces with specular top highlight */
+.glass-panel {
+  background: var(--glass-surface);
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.glass-panel-strong {
+  background: var(--glass-surface-strong);
+  backdrop-filter: blur(28px) saturate(160%);
+  -webkit-backdrop-filter: blur(28px) saturate(160%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--glass-shadow);
+}
+
+.glass-panel-subtle {
+  background: var(--glass-surface-subtle);
+  backdrop-filter: blur(14px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(130%);
+  border: 1px solid var(--glass-border-subtle);
+}
+
+/* Floating liquid-glass navigation pill */
+.glass-nav {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.26), rgba(255, 255, 255, 0.10));
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.4);
+  box-shadow:
+    0 12px 32px -12px rgba(21, 21, 29, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.55),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.dark .glass-nav {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10), rgba(255, 255, 255, 0.03));
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 14px 36px -14px rgba(0, 0, 0, 0.68),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.glass-input {
+  background: rgba(255, 255, 255, 0.52);
+  border: 1px solid rgba(128, 0, 32, 0.18);
+  color: var(--text-primary);
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.dark .glass-input {
+  background: rgba(21, 21, 29, 0.62);
+  border: 1px solid rgba(212, 175, 114, 0.22);
+}
+
+.glass-input:focus {
+  outline: none;
+  border-color: var(--accent-primary);
+  box-shadow: 0 0 0 3px var(--accent-glow), 0 0 20px -6px rgba(212, 175, 114, 0.45);
+}
+
+.glass-btn-primary {
+  background: linear-gradient(135deg, #660019 0%, #800020 52%, #a3153b 100%);
+  color: #F8F5F2;
+  border: 1px solid rgba(212, 175, 114, 0.65);
+  box-shadow: 0 10px 28px -10px rgba(128, 0, 32, 0.78), 0 0 18px -8px rgba(212, 175, 114, 0.55), inset 0 1px 0 rgba(212, 175, 114, 0.35);
+  transition: transform 140ms ease, filter 140ms ease, box-shadow 140ms ease;
+}
+
+.glass-btn-primary:hover:not(:disabled) {
+  filter: brightness(1.09);
+  transform: translateY(-1px);
+  box-shadow: 0 14px 34px -10px rgba(128, 0, 32, 0.85), 0 0 28px -6px rgba(212, 175, 114, 0.55), inset 0 1px 0 rgba(212, 175, 114, 0.45);
+}
+
+.glass-btn-primary:active:not(:disabled) {
+  transform: translateY(0);
+}
+
+/* Champagne Gold + Royal Burgundy rim glow for auth cards */
+.auth-card-glow {
+  border: 1.5px solid rgba(212, 175, 114, 0.72);
+  box-shadow:
+    0 0 0 3px rgba(128, 0, 32, 0.10),
+    0 18px 50px -20px rgba(21, 21, 29, 0.45),
+    0 0 45px -10px rgba(128, 0, 32, 0.32),
+    0 0 60px -24px rgba(212, 175, 114, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.75);
+}
+
+.dark .auth-card-glow {
+  border: 1.5px solid rgba(212, 175, 114, 0.62);
+  box-shadow:
+    0 0 0 3px rgba(128, 0, 32, 0.22),
+    0 20px 60px -24px rgba(0, 0, 0, 0.85),
+    0 0 55px -10px rgba(128, 0, 32, 0.45),
+    0 0 70px -22px rgba(212, 175, 114, 0.35),
+    inset 0 1px 0 rgba(212, 175, 114, 0.16);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide scrollbars everywhere (content remains scrollable) */
+* {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* Legacy Edge / IE */
+}
+
+*::-webkit-scrollbar {
+  display: none; /* Chrome, Safari, Edge, Opera */
+  width: 0;
+  height: 0;
+}

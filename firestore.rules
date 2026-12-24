@@ -1,0 +1,192 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // ENA Security Rules
+    // All financial writes go through the server-side API (Admin SDK bypasses
+    // these rules). Clients get minimal, read-only access where needed.
+    // -------------------------------------------------------------------------
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(uid) {
+      return isAuthenticated() && request.auth.uid == uid;
+    }
+
+    function dbRole() {
+      return isAuthenticated()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role
+        : 'user';
+    }
+
+    // Role from Firestore user document or verified custom claim
+    function effectiveRole() {
+      return isAuthenticated()
+        ? (request.auth.token.role != null ? request.auth.token.role : dbRole())
+        : 'user';
+    }
+
+    function isAdmin() {
+      return effectiveRole() in ['support', 'finance', 'super_admin'];
+    }
+
+    function isFinanceOrSuper() {
+      return effectiveRole() in ['finance', 'super_admin'];
+    }
+
+    function isSuperAdmin() {
+      return effectiveRole() == 'super_admin';
+    }
+
+    // Users: own profile or admin may read; never client-writable
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if false;
+    }
+
+    // Referral codes: backend validation only
+    match /referralCodes/{code} {
+      allow read, write: if false;
+    }
+
+    // Referrals: sponsor, referred member, or admin may read; writes server-only
+    match /referrals/{referralId} {
+      allow read: if isAuthenticated() && (
+        resource.data.sponsorId == request.auth.uid ||
+        resource.data.referredUserId == request.auth.uid ||
+        isAdmin()
+      );
+      allow write: if false;
+    }
+
+    // Matrix: ADMIN ONLY (tree and all matrix data hidden from regular members)
+    match /matrix/{uid} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /matrixMeta/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Wallets: owner or finance/super_admin read; never client-writable
+    match /wallets/{uid} {
+      allow read: if isOwner(uid) || isFinanceOrSuper();
+      allow write: if false;
+    }
+
+    // Immutable double-entry ledger
+    match /ledger/{transactionId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isFinanceOrSuper()
+      );
+      allow write: if false;
+    }
+
+    match /ledgerEntries/{entryId} {
+      allow read: if isFinanceOrSuper();
+      allow write: if false;
+    }
+
+    match /idempotencyKeys/{keyHash} {
+      allow read, write: if false;
+    }
+
+    // Payments & withdrawals: owner or admin read; server-only writes
+    match /payments/{paymentId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /withdrawals/{withdrawalId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /savedAddresses/{addressId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isFinanceOrSuper()
+      );
+      allow write: if false;
+    }
+
+    // Sales, reward policies & rewards: admin-managed, server-only writes
+    match /sales/{saleId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /rewardPolicies/{policyId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /rewards/{rewardId} {
+      allow read: if isAuthenticated() && (
+        resource.data.beneficiaryId == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    // Notifications: owner read only; mark-read goes through API
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /loginHistory/{eventId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /userSessions/{sessionId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    match /supportTickets/{ticketId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
+    // Admin-only audit, webhook & reconciliation records
+    match /adminLogs/{logId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /webhookEvents/{eventId} {
+      allow read: if isFinanceOrSuper();
+      allow write: if false;
+    }
+
+    match /reconciliationReports/{reportId} {
+      allow read: if isFinanceOrSuper();
+      allow write: if false;
+    }
+
+    match /systemConfig/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
