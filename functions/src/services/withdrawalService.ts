@@ -19,6 +19,12 @@ import type {
 import type { DbAdapter } from './firestoreAdapter';
 import { postLedgerTransactionInTx } from './ledgerService';
 import { createNotification, createNotificationInTx } from './notificationService';
+import {
+  isWithdrawalWindowOpen,
+  WITHDRAWAL_END_HOUR,
+  WITHDRAWAL_START_HOUR,
+  withdrawalWindowTimeZone,
+} from '../lib/timeWindow';
 import type { NowPaymentsClient } from './nowpaymentsClient';
 
 export async function addSavedAddress(
@@ -95,12 +101,16 @@ export async function createWithdrawalRequest(
     destinationAddress: string;
     destinationExtraId?: string;
     idempotencyKey?: string;
+    providerMaxWithdrawalCents?: number | null;
     nowIso?: string;
   }
 ): Promise<WithdrawalDoc> {
   const nowIso = input.nowIso ?? new Date().toISOString();
   const { user } = input;
 
+  if (!isWithdrawalWindowOpen(new Date(nowIso))) {
+    throw new Error('WITHDRAWAL_WINDOW_CLOSED');
+  }
   if (config.maintenanceMode) throw new Error('MAINTENANCE_MODE');
   if (user.accountStatus !== 'active') {
     throw new Error('ACCOUNT_NOT_ELIGIBLE_FOR_FINANCE');
@@ -124,11 +134,16 @@ export async function createWithdrawalRequest(
   }
 
   const amountCents = dollarsToCents(input.amountUsd);
-  if (amountCents < currencyCfg.minWithdrawalUsdCents) {
-    throw new Error(`AMOUNT_BELOW_MINIMUM:${centsToDollars(currencyCfg.minWithdrawalUsdCents)}`);
+  const minWithdrawalCents = Math.max(1000, currencyCfg.minWithdrawalUsdCents); // $10 minimum
+  const maxWithdrawalCents =
+    input.providerMaxWithdrawalCents != null
+      ? input.providerMaxWithdrawalCents
+      : currencyCfg.maxWithdrawalUsdCents; // NOWPayments max (or high safety ceiling when provider has no cap)
+  if (amountCents < minWithdrawalCents) {
+    throw new Error(`AMOUNT_BELOW_MINIMUM:${centsToDollars(minWithdrawalCents)}`);
   }
-  if (amountCents > currencyCfg.maxWithdrawalUsdCents) {
-    throw new Error(`AMOUNT_ABOVE_MAXIMUM:${centsToDollars(currencyCfg.maxWithdrawalUsdCents)}`);
+  if (amountCents > maxWithdrawalCents) {
+    throw new Error(`AMOUNT_ABOVE_MAXIMUM:${centsToDollars(maxWithdrawalCents)}`);
   }
 
   if (!validateCryptoAddress(input.destinationAddress, currencyCfg.network, currencyCfg.addressPattern)) {

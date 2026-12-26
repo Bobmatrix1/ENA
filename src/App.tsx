@@ -5,6 +5,7 @@ import { LoadingSpinner } from './components/ui/Glass';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { AdminPage } from './pages/AdminPage';
+import { AutoPoolPage } from './pages/AutoPoolPage';
 import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/AuthPages';
 import { DashboardPage } from './pages/DashboardPage';
 import { MatrixPage } from './pages/MatrixPage';
@@ -102,6 +103,7 @@ export function App() {
             <Route path="/matrix" element={<ProtectedRoute adminOnly><MatrixPage /></ProtectedRoute>} />
             <Route path="/referrals" element={<ProtectedRoute><ReferralsPage /></ProtectedRoute>} />
             <Route path="/wallet" element={<ProtectedRoute><WalletPage /></ProtectedRoute>} />
+            <Route path="/auto-pool" element={<ProtectedRoute><AutoPoolPage /></ProtectedRoute>} />
             <Route path="/transactions" element={<ProtectedRoute><TransactionsPage /></ProtectedRoute>} />
             <Route path="/withdrawals" element={<ProtectedRoute><WithdrawalsPage /></ProtectedRoute>} />
             <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />

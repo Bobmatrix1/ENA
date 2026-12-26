@@ -8,7 +8,7 @@ import {
   Copy,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
+  Gem,
   Wallet,
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
@@ -235,7 +235,7 @@ export function WalletPage() {
     }
   };
 
-  if (loading) return <LoadingSpinner label="Loading authoritative wallet ledger." />;
+  if (loading) return <LoadingSpinner label="Loading your wallet." />;
 
   const isActive = profile?.accountStatus === 'active';
   const fundedCents = wallet?.fundedBalanceCents ?? 0;
@@ -384,7 +384,7 @@ export function WalletPage() {
           label="Points Earned"
           value={String(totalReferrals * 10)}
           sublabel="10 points per referral"
-          icon={<Sparkles className="h-4 w-4" />}
+          icon={<Gem className="h-4 w-4" />}
           accent="gold"
         />
       </div>

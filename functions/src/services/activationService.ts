@@ -1,8 +1,10 @@
-import { generateId, makeIdempotencyKey } from '../lib/crypto';
+import { centsToDollars, generateId, makeIdempotencyKey } from '../lib/crypto';
 import { PROMO_TIERS, POINTS_PER_REFERRAL } from '../config/promoTiers';
+import { activationCommissionCents, MAX_COMMISSION_GENERATIONS } from '../config/commissions';
 import type {
   LedgerDoc,
   LedgerJournalDoc,
+  PoolFinanceDoc,
   ReferralDoc,
   UserDoc,
   WalletDoc,
@@ -10,10 +12,132 @@ import type {
 import { createNotificationInTx } from './notificationService';
 import { createEmptyWallet, postLedgerTransactionInTx } from './ledgerService';
 import { resolveUserByTarget } from './userLookup';
-import type { DbAdapter } from './firestoreAdapter';
+import { postReserveInTx } from './autoPoolService';
+import type { DbAdapter, TxContext } from './firestoreAdapter';
 
 export const ACTIVATION_COST_CENTS = 2000; // $20 one-time account activation
 export const MIN_FUNDED_TRANSFER_CENTS = 2000; // Internal transfers start at $20 (no upper cap)
+
+interface CommissionPlanItem {
+  level: number;
+  ancestor: UserDoc;
+  amountCents: number;
+  idemKey: string;
+  wallet: WalletDoc;
+}
+
+/** Reads only: walks up to 10 sponsor generations above the activating member. */
+async function planReferralCommissions(
+  tx: TxContext,
+  activatedUser: UserDoc,
+  nowIso: string,
+  depositConsumed: number
+): Promise<CommissionPlanItem[]> {
+  const visited = new Set<string>([activatedUser.uid]);
+  let sponsorId = activatedUser.sponsorId;
+  const items: CommissionPlanItem[] = [];
+  // Bonus-funded (non-cash) activations pay only the $4 direct sponsor bonus;
+  // upline generations L2..L10 receive nothing, preventing real-cash leakage.
+  const maxGeneration = depositConsumed < ACTIVATION_COST_CENTS ? 1 : MAX_COMMISSION_GENERATIONS;
+  for (let level = 1; level <= maxGeneration && sponsorId; level++) {
+    if (visited.has(sponsorId)) break;
+    visited.add(sponsorId);
+    const ancestorSnap = await tx.get<UserDoc>({ collection: 'users', id: sponsorId });
+    const ancestor = ancestorSnap.exists && ancestorSnap.data() ? ancestorSnap.data()! : null;
+    if (!ancestor) break;
+
+    const amountCents = activationCommissionCents(level);
+    const idemKey = makeIdempotencyKey('ref_comm', `${activatedUser.uid}:${ancestor.uid}:${level}`);
+    const idemRef = { collection: 'idempotencyKeys', id: makeIdempotencyKey('ledger', idemKey) };
+    const [idemSnap, walletSnap] = await Promise.all([
+      tx.get<{ transactionId: string }>(idemRef),
+      tx.get<WalletDoc>({ collection: 'wallets', id: ancestor.uid }),
+    ]);
+    if (amountCents > 0 && !(idemSnap.exists && idemSnap.data())) {
+      items.push({
+        level,
+        ancestor,
+        amountCents,
+        idemKey,
+        wallet: walletSnap.exists && walletSnap.data()
+          ? walletSnap.data()!
+          : createEmptyWallet(ancestor.uid, nowIso),
+      });
+    }
+    sponsorId = ancestor.sponsorId;
+  }
+  return items;
+}
+
+/** Writes only: balanced double-entry commission journals + notifications. */
+function writeCommissionJournals(
+  tx: TxContext,
+  activatedUser: UserDoc,
+  items: CommissionPlanItem[],
+  nowIso: string
+): void {
+  for (const { level, ancestor, amountCents, idemKey, wallet } of items) {
+    const transactionId = generateId('tx');
+    const journalId = generateId('jrn');
+    const nextAvailable = wallet.availableBalanceCents + amountCents;
+    tx.set({ collection: 'wallets', id: ancestor.uid }, {
+      ...wallet,
+      availableBalanceCents: nextAvailable,
+      updatedAt: nowIso,
+    });
+    tx.set({ collection: 'ledger', id: transactionId }, {
+      transactionId,
+      journalId,
+      uid: ancestor.uid,
+      transactionType: 'referral_commission',
+      amountCents,
+      currency: 'USD',
+      direction: 'credit',
+      sourceReference: activatedUser.uid,
+      reversesTransactionId: null,
+      status: 'posted',
+      idempotencyKey: idemKey,
+      balanceAfterCents: nextAvailable,
+      reservedAfterCents: wallet.reservedBalanceCents,
+      fundedAfterCents: wallet.fundedBalanceCents,
+      description: `Level ${level} referral commission from @${activatedUser.username}`,
+      createdAt: nowIso,
+    } as LedgerDoc);
+    tx.set({ collection: 'ledgerEntries', id: journalId }, {
+      journalId,
+      transactionId,
+      uid: ancestor.uid,
+      transactionType: 'referral_commission',
+      currency: 'USD',
+      lines: [
+        { accountCode: 'COMPANY_REVENUE', direction: 'debit', amountCents },
+        { accountCode: `USER_AVAILABLE:${ancestor.uid}`, direction: 'credit', amountCents },
+      ],
+      totalDebitCents: amountCents,
+      totalCreditCents: amountCents,
+      sourceReference: activatedUser.uid,
+      idempotencyKey: idemKey,
+      createdAt: nowIso,
+    } as LedgerJournalDoc);
+    tx.set({ collection: 'idempotencyKeys', id: makeIdempotencyKey('ledger', idemKey) }, {
+      transactionId,
+      key: idemKey,
+      createdAt: nowIso,
+    });
+    createNotificationInTx(
+      tx,
+      {
+        uid: ancestor.uid,
+        category: 'reward',
+        title: 'Referral commission earned',
+        message: `You earned $${centsToDollars(amountCents).toFixed(2)} from @${activatedUser.username}'s activation (level ${level} of 10).`,
+        severity: 'success',
+        metadata: { level, amountCents, sourceUid: activatedUser.uid },
+      },
+      nowIso
+    );
+  }
+}
 
 export interface ActivationResult {
   activated: boolean;
@@ -105,6 +229,18 @@ export async function activateAccount(
       );
     }
 
+    // All commission-chain and pool-finance reads happen before any writes.
+    const depositConsumed = Math.min(ACTIVATION_COST_CENTS, currentWallet.depositFundedCents ?? 0);
+    const bonusConsumed = ACTIVATION_COST_CENTS - depositConsumed;
+    const commissions = await planReferralCommissions(tx, currentUser, nowIso, depositConsumed);
+    const financeSnap = await tx.get<PoolFinanceDoc>({
+      collection: 'companyFinance',
+      id: 'autoPool',
+    });
+    const poolFinance: PoolFinanceDoc = financeSnap.exists && financeSnap.data()
+      ? financeSnap.data()!
+      : { netRevenueCents: 0, reserveCents: 0, distributedCents: 0, updatedAt: nowIso };
+
     const post = await postLedgerTransactionInTx(tx, {
       uid: user.uid,
       transactionType: 'account_activation',
@@ -120,6 +256,8 @@ export async function activateAccount(
       ],
       walletDelta: {
         fundedDeltaCents: -ACTIVATION_COST_CENTS,
+        depositFundedDeltaCents: -depositConsumed,
+        bonusFundedDeltaCents: -bonusConsumed,
         totalInvestedDeltaCents: ACTIVATION_COST_CENTS,
       },
       nowIso,
@@ -183,6 +321,13 @@ export async function activateAccount(
         }
       }
     }
+
+    writeCommissionJournals(tx, currentUser, commissions, nowIso);
+
+    // Only real verified deposits count as membership revenue for the Auto Pool reserve.
+    // Admin-funded (non-cash) activations contribute $0 to net revenue and reserve.
+    const totalCommissionCents = commissions.reduce((s, c) => s + c.amountCents, 0);
+    postReserveInTx(tx, poolFinance, Math.max(0, depositConsumed - totalCommissionCents), nowIso);
 
     return { alreadyActive: false, wallet: post.wallet, transactionId: post.transactionId };
   });
@@ -267,8 +412,15 @@ export async function transferFundedBalance(
       throw new Error('INSUFFICIENT_FUNDED_BALANCE');
     }
 
+    // Preserve funding source across internal transfers (real deposits stay real, bonus stays bonus).
+    const depositMoved = Math.min(amountCents, senderWallet.depositFundedCents ?? 0);
+    const bonusMoved = amountCents - depositMoved;
     const nextSenderFunded = senderWallet.fundedBalanceCents - amountCents;
     const nextRecipientFunded = (recipientWallet.fundedBalanceCents ?? 0) + amountCents;
+    const nextSenderDeposit = (senderWallet.depositFundedCents ?? 0) - depositMoved;
+    const nextSenderBonus = (senderWallet.bonusFundedCents ?? 0) - bonusMoved;
+    const nextRecipientDeposit = (recipientWallet.depositFundedCents ?? 0) + depositMoved;
+    const nextRecipientBonus = (recipientWallet.bonusFundedCents ?? 0) + bonusMoved;
     const transactionId = generateId('tx');
     const journalId = generateId('jrn');
     const lines = [
@@ -321,11 +473,15 @@ export async function transferFundedBalance(
     tx.set(senderRef, {
       ...senderWallet,
       fundedBalanceCents: nextSenderFunded,
+      depositFundedCents: nextSenderDeposit,
+      bonusFundedCents: nextSenderBonus,
       updatedAt: nowIso,
     });
     tx.set(recipientRef, {
       ...recipientWallet,
       fundedBalanceCents: nextRecipientFunded,
+      depositFundedCents: nextRecipientDeposit,
+      bonusFundedCents: nextRecipientBonus,
       updatedAt: nowIso,
     });
     tx.set({ collection: 'ledger', id: `${transactionId}_sender` }, senderLedger);

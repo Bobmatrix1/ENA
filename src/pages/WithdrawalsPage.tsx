@@ -34,6 +34,7 @@ export function WithdrawalsPage() {
   const [wallet, setWallet] = useState<WalletData | null>(null);
   const [currencies, setCurrencies] = useState<CurrencyConfig[]>([]);
   const [coolingOffHours, setCoolingOffHours] = useState(24);
+  const [windowOpen, setWindowOpen] = useState(true);
   const [withdrawals, setWithdrawals] = useState<WithdrawalRecord[]>([]);
   const [addresses, setAddresses] = useState<SavedAddress[]>([]);
   const [loading, setLoading] = useState(true);
@@ -56,9 +57,11 @@ export function WithdrawalsPage() {
     try {
       const [w, c, wd, ad] = await Promise.all([
         apiRequest<{ wallet: WalletData }>('/wallet'),
-        apiRequest<{ currencies: CurrencyConfig[]; withdrawalCoolingOffHours: number }>(
-          '/payments/currencies'
-        ),
+        apiRequest<{
+          currencies: CurrencyConfig[];
+          withdrawalCoolingOffHours: number;
+          windowOpen?: boolean;
+        }>('/payments/currencies'),
         apiRequest<{ items: WithdrawalRecord[] }>('/withdrawals'),
         apiRequest<{ items: SavedAddress[] }>('/withdrawals/addresses'),
       ]);
@@ -66,6 +69,7 @@ export function WithdrawalsPage() {
       const wdCurr = c.currencies.filter((x) => x.withdrawalEnabled);
       setCurrencies(wdCurr);
       setCoolingOffHours(c.withdrawalCoolingOffHours);
+      setWindowOpen(c.windowOpen !== false);
       if (!selectedCode && wdCurr.length > 0) setSelectedCode(wdCurr[0].code);
       setWithdrawals(wd.items);
       setAddresses(ad.items);
@@ -106,9 +110,7 @@ export function WithdrawalsPage() {
           confirmedByUser: confirmed,
         },
       });
-      setSuccess(
-        'Withdrawal reserved and submitted for security review. Funds are marked completed only after provider confirmation.'
-      );
+      setSuccess("Your withdrawal request has been submitted. We'll let you know once it's processed.");
       setAmountUsd('');
       setConfirmed(false);
       await loadAll();
@@ -165,8 +167,17 @@ export function WithdrawalsPage() {
           message="Deposit at least $20 and activate your account on the Wallet page before submitting withdrawals."
         />
       )}
+      <AlertBanner
+        tone={windowOpen ? 'info' : 'warning'}
+        title={windowOpen ? 'Withdrawals are open now' : 'Withdrawals are closed right now'}
+        message={
+          windowOpen
+            ? 'Withdrawals are open every Sunday, Wednesday and Friday, from 8:00 AM to 6:00 PM. You can submit a withdrawal right now.'
+            : 'Withdrawals are open every Sunday, Wednesday and Friday, from 8:00 AM to 6:00 PM. It is currently outside those hours — please come back on the next withdrawal day.'
+        }
+      />
       {error && <AlertBanner tone="error" title="Withdrawal error" message={error} />}
-      {success && <AlertBanner tone="success" title="Withdrawal queued" message={success} />}
+      {success && <AlertBanner tone="success" title="Withdrawal submitted" message={success} />}
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <GlassCard className="lg:col-span-2 p-6 space-y-5">
@@ -196,15 +207,11 @@ export function WithdrawalsPage() {
                 type="number"
                 step="0.01"
                 required
-                min={curr ? curr.minWithdrawalUsdCents / 100 : 1}
-                max={curr ? curr.maxWithdrawalUsdCents / 100 : 100000}
+                min={curr ? Math.max(10, curr.minWithdrawalUsdCents / 100) : 10}
+                max={5000}
                 value={amountUsd}
                 onChange={(e) => setAmountUsd(e.target.value)}
-                hint={
-                  curr
-                    ? `Min ${formatUsd(curr.minWithdrawalUsdCents)} · Max ${formatUsd(curr.maxWithdrawalUsdCents)}`
-                    : undefined
-                }
+                hint="Minimum $10. Maximum $5000."
               />
             </div>
 
@@ -234,7 +241,7 @@ export function WithdrawalsPage() {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-slate-400">
-                    Processing fee ({(curr.withdrawalFeeBps / 100).toFixed(2)}% + {formatUsd(curr.withdrawalFixedFeeCents)})
+                    Processing fee ({(curr.withdrawalFeeBps / 100).toFixed(2)}%{curr.withdrawalFixedFeeCents > 0 ? ` + ${formatUsd(curr.withdrawalFixedFeeCents)}` : ''})
                   </span>
                   <span className="font-mono text-amber-500">-{formatUsd(feeCents)}</span>
                 </div>
@@ -261,7 +268,14 @@ export function WithdrawalsPage() {
             <GlassButton
               type="submit"
               loading={submitting}
-              disabled={!financeEligible || !confirmed}
+              disabled={
+                !financeEligible ||
+                !confirmed ||
+                !windowOpen ||
+                !Number.isFinite(Number(amountUsd)) ||
+                Number(amountUsd) < 10 ||
+                Number(amountUsd) > 5000
+              }
               className="w-full"
               size="lg"
             >
@@ -275,15 +289,15 @@ export function WithdrawalsPage() {
         <GlassCard className="p-6 space-y-4">
           <div className="flex items-center gap-2">
             <ShieldAlert className="h-4 w-4 text-amber-500" />
-            <h3 className="text-base font-semibold">Whitelisted Addresses</h3>
+            <h3 className="text-base font-semibold">Saved Addresses</h3>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            New addresses carry a {coolingOffHours}-hour security cooling-off check to protect your funds.
+            New addresses can be used after a {coolingOffHours}-hour safety wait to protect your funds.
           </p>
 
           <form onSubmit={addAddress} className="space-y-2.5">
             <GlassInput
-              placeholder="Label (e.g. Hardware Ledger)"
+              placeholder="Label (e.g. My main wallet)"
               required
               value={addrLabel}
               onChange={(e) => setAddrLabel(e.target.value)}

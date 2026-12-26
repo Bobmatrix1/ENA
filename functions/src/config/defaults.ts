@@ -13,10 +13,10 @@ export function buildDefaultSystemConfig(nowIso = new Date().toISOString()): Sys
         withdrawalEnabled: true,
         minDepositUsdCents: 2000, // $20
         maxDepositUsdCents: 5000000, // $50,000
-        minWithdrawalUsdCents: 2500, // $25
-        maxWithdrawalUsdCents: 2500000, // $25,000
-        withdrawalFeeBps: 100, // 1%
-        withdrawalFixedFeeCents: 150, // $1.50
+        minWithdrawalUsdCents: 1000, // $25
+        maxWithdrawalUsdCents: 500000, // $25,000
+        withdrawalFeeBps: 500, // 1%
+        withdrawalFixedFeeCents: 0, // $1.50
         addressPattern: '^T[1-9A-HJ-NP-Za-km-z]{33}$',
       },
       {
@@ -29,10 +29,10 @@ export function buildDefaultSystemConfig(nowIso = new Date().toISOString()): Sys
         withdrawalEnabled: true,
         minDepositUsdCents: 2000,
         maxDepositUsdCents: 10000000,
-        minWithdrawalUsdCents: 5000,
-        maxWithdrawalUsdCents: 5000000,
-        withdrawalFeeBps: 100,
-        withdrawalFixedFeeCents: 500,
+        minWithdrawalUsdCents: 1000,
+        maxWithdrawalUsdCents: 500000,
+        withdrawalFeeBps: 500,
+        withdrawalFixedFeeCents: 0,
         addressPattern: '^0x[a-fA-F0-9]{40}$',
       },
       {
@@ -45,10 +45,10 @@ export function buildDefaultSystemConfig(nowIso = new Date().toISOString()): Sys
         withdrawalEnabled: true,
         minDepositUsdCents: 2000,
         maxDepositUsdCents: 10000000,
-        minWithdrawalUsdCents: 5000,
-        maxWithdrawalUsdCents: 5000000,
-        withdrawalFeeBps: 100,
-        withdrawalFixedFeeCents: 500,
+        minWithdrawalUsdCents: 1000,
+        maxWithdrawalUsdCents: 500000,
+        withdrawalFeeBps: 500,
+        withdrawalFixedFeeCents: 0,
         addressPattern: '^0x[a-fA-F0-9]{40}$',
       },
       {
@@ -61,10 +61,10 @@ export function buildDefaultSystemConfig(nowIso = new Date().toISOString()): Sys
         withdrawalEnabled: true,
         minDepositUsdCents: 2000,
         maxDepositUsdCents: 10000000,
-        minWithdrawalUsdCents: 5000,
-        maxWithdrawalUsdCents: 5000000,
-        withdrawalFeeBps: 100,
-        withdrawalFixedFeeCents: 400,
+        minWithdrawalUsdCents: 1000,
+        maxWithdrawalUsdCents: 500000,
+        withdrawalFeeBps: 500,
+        withdrawalFixedFeeCents: 0,
         addressPattern: '^(bc1[a-zA-HJ-NP-Z0-9]{25,62}|[13][a-km-zA-HJ-NP-Z1-9]{25,34})$',
       },
       {
@@ -77,10 +77,10 @@ export function buildDefaultSystemConfig(nowIso = new Date().toISOString()): Sys
         withdrawalEnabled: true,
         minDepositUsdCents: 2000,
         maxDepositUsdCents: 10000000,
-        minWithdrawalUsdCents: 4000,
-        maxWithdrawalUsdCents: 5000000,
-        withdrawalFeeBps: 100,
-        withdrawalFixedFeeCents: 400,
+        minWithdrawalUsdCents: 1000,
+        maxWithdrawalUsdCents: 500000,
+        withdrawalFeeBps: 500,
+        withdrawalFixedFeeCents: 0,
         addressPattern: '^0x[a-fA-F0-9]{40}$',
       },
       {
@@ -93,10 +93,10 @@ export function buildDefaultSystemConfig(nowIso = new Date().toISOString()): Sys
         withdrawalEnabled: true,
         minDepositUsdCents: 2000,
         maxDepositUsdCents: 5000000,
-        minWithdrawalUsdCents: 2000,
-        maxWithdrawalUsdCents: 2500000,
-        withdrawalFeeBps: 100,
-        withdrawalFixedFeeCents: 100,
+        minWithdrawalUsdCents: 1000,
+        maxWithdrawalUsdCents: 500000,
+        withdrawalFeeBps: 500,
+        withdrawalFixedFeeCents: 0,
         addressPattern: '^[1-9A-HJ-NP-Za-km-z]{32,44}$',
       },
       {
@@ -109,10 +109,10 @@ export function buildDefaultSystemConfig(nowIso = new Date().toISOString()): Sys
         withdrawalEnabled: true,
         minDepositUsdCents: 2000,
         maxDepositUsdCents: 5000000,
-        minWithdrawalUsdCents: 2000,
-        maxWithdrawalUsdCents: 2500000,
-        withdrawalFeeBps: 100,
-        withdrawalFixedFeeCents: 100,
+        minWithdrawalUsdCents: 1000,
+        maxWithdrawalUsdCents: 500000,
+        withdrawalFeeBps: 500,
+        withdrawalFixedFeeCents: 0,
         addressPattern: '^(ltc1[a-zA-HJ-NP-Z0-9]{25,62}|[LM3][a-km-zA-HJ-NP-Z1-9]{25,34})$',
       },
     ],

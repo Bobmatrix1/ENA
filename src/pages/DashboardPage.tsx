@@ -100,7 +100,7 @@ export function DashboardPage() {
     };
   }, [resendNotice]);
 
-  if (loading) return <LoadingSpinner label="Loading authoritative account ledger…" />;
+  if (loading) return <LoadingSpinner label="Loading your account." />;
   if (error || !data) {
     return (
       <AlertBanner
@@ -402,7 +402,7 @@ export function DashboardPage() {
         {data.recentTransactions.length === 0 ? (
           <EmptyState
             icon={<Wallet className="h-5 w-5" />}
-            title="No ledger transactions yet"
+            title="No activity yet"
             description="Your deposits, earnings, and withdrawals will appear here."
           />
         ) : (

@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings,
   ShieldCheck,
+  Waves,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -65,11 +66,13 @@ type AdminTab =
   | 'tickets'
   | 'broadcast'
   | 'ipGroups'
-  | 'fundAccount';
+  | 'fundAccount'
+  | 'autoPool';
 
 interface OverviewData {
   totalUsers: number;
   activeUsers: number;
+  poolReserveCents: number;
   verifiedUsers: number;
   pendingVerifications: number;
   suspendedUsers: number;
@@ -111,6 +114,41 @@ interface PromoData {
   }>;
   totalPoints: number;
   totalUnlocks: number;
+}
+
+interface AutoPoolOverview {
+  totalLevels: number;
+  totalNodes: number;
+  completedLevels: number;
+  inProgressLevels: number;
+  levels: Array<{
+    level: number;
+    requiredPositions: number;
+    filledPositions: number;
+    completionPercent: number;
+    completed: boolean;
+    completedAt: string | null;
+    released: boolean;
+    releaseEventId: string | null;
+  }>;
+  finance: { netRevenueCents: number; reserveCents: number; distributedCents: number };
+  config: { version: number; levels: Array<{ level: number; percentBps: number }> } | null;
+  lastDistribution: { periodId: string; level: number; postedAt: string | null } | null;
+  distributionCount: number;
+}
+
+interface PoolPeriod {
+  periodId: string;
+  level: number;
+  percentBps: number;
+  splitMode: 'equal' | 'weighted';
+  stage: string;
+  fundingCents: number;
+  allocatedCents: number;
+  remainderCents: number;
+  eligibleCount: number;
+  createdBy: string;
+  createdAt: string;
 }
 
 interface AuditLog {
@@ -164,6 +202,14 @@ export function AdminPage() {
   const [fundReason, setFundReason] = useState('');
   const [fundingAccount, setFundingAccount] = useState(false);
   const [copiedAdminUid, setCopiedAdminUid] = useState<string | null>(null);
+  const [poolOverview, setPoolOverview] = useState<AutoPoolOverview | null>(null);
+  const [poolPeriods, setPoolPeriods] = useState<PoolPeriod[]>([]);
+  const [poolPercents, setPoolPercents] = useState<number[]>(Array(20).fill(0));
+  const [poolBusy, setPoolBusy] = useState(false);
+  const [releaseLevel, setReleaseLevel] = useState<number | null>(null);
+  const [releasePercent, setReleasePercent] = useState('10');
+  const [releaseMode, setReleaseMode] = useState<'equal' | 'weighted'>('equal');
+  const [boostActiveReferrers, setBoostActiveReferrers] = useState(true);
   const [ipGroups, setIpGroups] = useState<Array<{
     ipHash: string;
     count: number;
@@ -213,6 +259,16 @@ export function AdminPage() {
       } else if (activeTab === 'withdrawals') {
         const res = await apiRequest<{ items: WithdrawalRecord[] }>('/admin/withdrawals');
         setWithdrawals(res.items);
+      } else if (activeTab === 'autoPool') {
+        const [ov, periods] = await Promise.all([
+          apiRequest<AutoPoolOverview>('/admin/auto-pool/overview'),
+          apiRequest<{ items: PoolPeriod[] }>('/admin/auto-pool/periods'),
+        ]);
+        setPoolOverview(ov);
+        setPoolPeriods(periods.items);
+        if (ov.config) {
+          setPoolPercents(Array.from({ length: 20 }, (_, i) => (ov.config?.levels[i]?.percentBps ?? 0) / 100));
+        }
       } else if (activeTab === 'bonus') {
         setPromoData(await apiRequest<PromoData>('/admin/promo'));
       } else if (activeTab === 'flagged') {
@@ -332,6 +388,78 @@ export function AdminPage() {
     }
   };
 
+  const poolTotalPercent = poolPercents.reduce((a, b) => a + (Number(b) || 0), 0);
+  const activePeriodForLevel = (level: number) =>
+    poolPeriods.find((p) => p.level === level && p.stage !== 'POSTED') ?? null;
+
+  const savePoolConfig = async () => {
+    setPoolBusy(true);
+    setMsg(null);
+    try {
+      await apiRequest('/admin/auto-pool/config', {
+        method: 'PUT',
+        body: {
+          levels: poolPercents.map((pct, i) => ({
+            level: i + 1,
+            percentBps: Math.round((Number(pct) || 0) * 100),
+          })),
+        },
+      });
+      await loadTab('autoPool');
+      setMsg({ tone: 'success', text: 'Auto Pool level percentages saved as a new version.' });
+    } catch (err) {
+      setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Could not save configuration.' });
+    } finally {
+      setPoolBusy(false);
+    }
+  };
+
+  const advancePoolPeriod = async (period: PoolPeriod) => {
+    const next: Record<string, string> = {
+      DRAFT: 'snapshot',
+      SNAPSHOTTED: 'calculate',
+      CALCULATED: 'review',
+      REVIEWED: 'approve',
+      APPROVED: 'post',
+    };
+    const action = next[period.stage];
+    if (!action) return;
+    setPoolBusy(true);
+    setMsg(null);
+    try {
+      await apiRequest(`/admin/auto-pool/periods/${period.periodId}/${action}`, { method: 'POST' });
+      await loadTab('autoPool');
+      setMsg({ tone: 'success', text: `Distribution moved to next stage (${action}).` });
+    } catch (err) {
+      setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Action failed.' });
+    } finally {
+      setPoolBusy(false);
+    }
+  };
+
+  const startPoolRelease = async (level: number) => {
+    setPoolBusy(true);
+    setMsg(null);
+    try {
+      await apiRequest('/admin/auto-pool/periods', {
+        method: 'POST',
+        body: {
+          level,
+          percentBps: Math.round((Number(releasePercent) || 0) * 100),
+          splitMode: releaseMode,
+          boostActiveReferrers,
+        },
+      });
+      setReleaseLevel(null);
+      await loadTab('autoPool');
+      setMsg({ tone: 'success', text: `Distribution draft created for Level ${level}. Continue through the steps to release.` });
+    } catch (err) {
+      setMsg({ tone: 'error', text: err instanceof Error ? err.message : 'Could not start release.' });
+    } finally {
+      setPoolBusy(false);
+    }
+  };
+
   const TABS: Array<{ id: AdminTab; label: string }> = [
     { id: 'overview', label: 'Overview' },
     { id: 'users', label: 'Users' },
@@ -345,6 +473,7 @@ export function AdminPage() {
     { id: 'broadcast', label: 'Broadcast' },
     { id: 'ipGroups', label: 'IP Groups' },
     ...(isSuper ? [{ id: 'fundAccount' as AdminTab, label: 'Fund Account' }] : []),
+    { id: 'autoPool', label: 'Auto Pool' },
   ];
 
   const chartData = overview
@@ -447,6 +576,13 @@ export function AdminPage() {
               sublabel={`Sales ${formatUsd(overview.totalVerifiedSalesCents)} · Reward liab. ${formatUsd(overview.outstandingRewardsCents)}`}
               icon={<Award className="h-4 w-4" />}
               accent="amber"
+            />
+            <StatCard
+              label="Pool Reserve"
+              value={formatUsd(overview.poolReserveCents)}
+              sublabel="20% of net revenue reserved for Auto Pool"
+              icon={<Waves className="h-4 w-4" />}
+              accent="gold"
             />
           </div>
 
@@ -1291,7 +1427,175 @@ export function AdminPage() {
             </GlassButton>
           </form>
         </GlassCard>
+      ) : tab === 'autoPool' && poolOverview ? (
+        <div className="space-y-6">
+          <div>
+            <h2 className="text-lg font-bold text-burgundy dark:text-dusty-rose flex items-center gap-2">
+              <Waves className="h-5 w-5 text-gold" />
+              Auto Pool Management
+            </h2>
+            <p className="text-xs text-slate-400 mt-1">
+              20% of company net revenue is reserved here. When a level fills, set its percentage and split mode, then release to members from the top of the matrix down to that level.
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <StatCard label="Pool Reserve" value={formatUsd(poolOverview.finance.reserveCents)} sublabel="Available to distribute" icon={<Waves className="h-4 w-4" />} accent="gold" />
+            <StatCard label="Net Revenue" value={formatUsd(poolOverview.finance.netRevenueCents)} sublabel="Verified deposits after commissions" icon={<Award className="h-4 w-4" />} accent="emerald" />
+            <StatCard label="Distributed" value={formatUsd(poolOverview.finance.distributedCents)} sublabel="Released to members" icon={<CheckCircle2 className="h-4 w-4" />} accent="sky" />
+          </div>
+
+          <GlassCard className="p-6 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold">Level Percentages (must total 100%)</h3>
+                <p className="text-xs text-slate-400">Current total: <strong className={poolTotalPercent === 100 ? 'text-emerald-teal' : 'text-amber-400'}>{poolTotalPercent.toFixed(2)}%</strong></p>
+              </div>
+              {isSuper && (
+                <GlassButton size="sm" loading={poolBusy} disabled={poolTotalPercent !== 100} onClick={savePoolConfig}>
+                  Save configuration
+                </GlassButton>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+              {poolPercents.map((pct, i) => (
+                <label key={i} className="glass-panel-subtle rounded-xl p-2 text-xs space-y-1">
+                  <span className="text-slate-400">Level {i + 1}</span>
+                  <div className="flex items-center gap-1">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="0.01"
+                      disabled={!isSuper}
+                      value={pct}
+                      onChange={(e) => setPoolPercents((prev) => prev.map((x, idx) => (idx === i ? Number(e.target.value) : x)))}
+                      className="glass-input w-full rounded-lg px-2 py-1 text-xs font-mono"
+                    />
+                    <span>%</span>
+                  </div>
+                </label>
+              ))}
+            </div>
+          </GlassCard>
+
+          <GlassCard className="p-6 space-y-3">
+            <h3 className="text-base font-semibold">Level Progress &amp; Release</h3>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-white/10 text-slate-400">
+                    <th className="py-2 pr-3">Level</th>
+                    <th className="py-2 pr-3 text-right">Filled / Required</th>
+                    <th className="py-2 pr-3">Status</th>
+                    <th className="py-2 text-right">Release</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/5">
+                  {poolOverview.levels.map((l) => {
+                    const period = activePeriodForLevel(l.level);
+                    return (
+                      <tr key={l.level}>
+                        <td className="py-2.5 pr-3 font-semibold">Level {l.level}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono">
+                          {l.filledPositions.toLocaleString()} / {l.requiredPositions.toLocaleString()}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <StatusBadge status={l.released ? 'paid' : l.completed ? 'unlocked' : 'pending'} />
+                        </td>
+                        <td className="py-2.5 text-right">
+                          {period ? (
+                            <GlassButton size="sm" loading={poolBusy} disabled={!isSuper} onClick={() => advancePoolPeriod(period)}>
+                              {period.stage === 'DRAFT' ? 'Snapshot' : period.stage === 'SNAPSHOTTED' ? 'Calculate' : period.stage === 'CALCULATED' ? 'Review' : period.stage === 'REVIEWED' ? 'Approve' : 'Release funds'}
+                            </GlassButton>
+                          ) : l.completed && !l.released && isSuper ? (
+                            <GlassButton size="sm" variant="secondary" onClick={() => { setReleaseLevel(l.level); setReleasePercent(String(poolPercents[l.level - 1] || 10)); }}>
+                              Set % &amp; Release
+                            </GlassButton>
+                          ) : (
+                            <span className="text-slate-500">-</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </GlassCard>
+
+          <GlassCard className="p-6 space-y-3">
+            <h3 className="text-base font-semibold">Distribution Events</h3>
+            {poolPeriods.length === 0 ? (
+              <p className="text-xs text-slate-400">No distribution events yet.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-white/10 text-slate-400">
+                      <th className="py-2 pr-3">Period</th>
+                      <th className="py-2 pr-3">Level</th>
+                      <th className="py-2 pr-3">Percent / Split</th>
+                      <th className="py-2 pr-3 text-right">Funding</th>
+                      <th className="py-2 pr-3 text-right">Allocated</th>
+                      <th className="py-2 pr-3">Stage</th>
+                      <th className="py-2 text-right">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/5">
+                    {poolPeriods.map((p) => (
+                      <tr key={p.periodId}>
+                        <td className="py-2.5 pr-3 font-mono">{shortHash(p.periodId, 8, 4)}</td>
+                        <td className="py-2.5 pr-3">L{p.level}</td>
+                        <td className="py-2.5 pr-3">{(p.percentBps / 100).toFixed(2)}% · {p.splitMode}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono">{formatUsd(p.fundingCents)}</td>
+                        <td className="py-2.5 pr-3 text-right font-mono">{formatUsd(p.allocatedCents)}</td>
+                        <td className="py-2.5 pr-3"><StatusBadge status={p.stage === 'POSTED' ? 'paid' : 'pending'} /></td>
+                        <td className="py-2.5 text-right">
+                          {p.stage !== 'POSTED' && isSuper ? (
+                            <GlassButton size="sm" loading={poolBusy} onClick={() => advancePoolPeriod(p)}>Next step</GlassButton>
+                          ) : <span className="text-slate-500">{p.stage}</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </GlassCard>
+        </div>
       ) : null}
+
+      <GlassModal open={releaseLevel !== null} title={`Release Auto Pool — Level ${releaseLevel}`} onClose={() => setReleaseLevel(null)}>
+        <div className="space-y-3">
+          <p className="text-xs text-slate-400">
+            Set the percentage of the Pool Reserve to divide among members from the top of the matrix down to Level {releaseLevel}.
+          </p>
+          <GlassInput label="Release percentage (%)" type="number" min={0.01} max={100} step="0.01" value={releasePercent} onChange={(e) => setReleasePercent(e.target.value)} />
+          <GlassPicker
+            label="Split between members"
+            value={releaseMode}
+            onChange={(v) => setReleaseMode(v as 'equal' | 'weighted')}
+            searchable={false}
+            options={[
+              { value: 'equal', label: 'Split equally' },
+              { value: 'weighted', label: 'Give higher matrix levels more' },
+            ]}
+          />
+          <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={boostActiveReferrers}
+              onChange={(e) => setBoostActiveReferrers(e.target.checked)}
+              className="mt-0.5 accent-burgundy"
+            />
+            <span>Active referrers (with at least one activated referral) earn 2× more than non-referring members.</span>
+          </label>
+          <GlassButton loading={poolBusy} className="w-full" onClick={() => releaseLevel !== null && startPoolRelease(releaseLevel)}>
+            Create distribution draft
+          </GlassButton>
+        </div>
+      </GlassModal>
 
       <GlassModal
         open={Boolean(confirmModal)}

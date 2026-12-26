@@ -53,7 +53,10 @@ export type TransactionType =
   | 'adjustment_reversal'
   | 'account_activation'
   | 'funded_transfer'
-  | 'admin_fund';
+  | 'admin_fund'
+  | 'referral_commission'
+  | 'autopool_reserve'
+  | 'autopool_distribution';
 
 export interface UserDoc {
   uid: string;
@@ -133,6 +136,92 @@ export interface MatrixMetaDoc {
   updatedAt: string;
 }
 
+// ---------------------------------------------------------------------------
+// Auto Pool (20-Level Global Forced Matrix Distribution)
+// ---------------------------------------------------------------------------
+export interface PoolLevelConfig {
+  level: number; // 1..20
+  percentBps: number; // 0..10000, sum across 20 levels === 10000 (100%)
+}
+
+export interface PoolConfigDoc {
+  version: number;
+  levels: PoolLevelConfig[];
+  reserveBps: number; // 2000 = 20% of company net revenue
+  createdBy: string;
+  createdAt: string;
+}
+
+export interface PoolFinanceDoc {
+  netRevenueCents: number;
+  reserveCents: number;
+  distributedCents: number;
+  updatedAt: string;
+}
+
+export interface MatrixCompletionDoc {
+  level: number; // 1..20
+  requiredPositions: number; // 2^level
+  completedPositions: number;
+  completedAt: string;
+  completionEventId: string;
+  completionStatus: 'completed';
+  released: boolean;
+  releaseEventId?: string | null;
+  releasedAt?: string | null;
+}
+
+export type PoolDistributionStage =
+  | 'DRAFT'
+  | 'SNAPSHOTTED'
+  | 'CALCULATED'
+  | 'REVIEWED'
+  | 'APPROVED'
+  | 'POSTED';
+
+export type PoolSplitMode = 'equal' | 'weighted';
+
+export interface PoolAllocationDoc {
+  allocationId: string;
+  periodId: string;
+  level: number;
+  uid: string;
+  username: string;
+  matrixLevel: number;
+  amountCents: number;
+  createdAt: string;
+}
+
+export interface PoolPeriodDoc {
+  periodId: string;
+  level: number;
+  percentBps: number;
+  splitMode: PoolSplitMode;
+  boostActiveReferrers: boolean;
+  configVersion: number;
+  stage: PoolDistributionStage;
+  fundingCents: number;
+  allocatedCents: number;
+  remainderCents: number;
+  eligibleCount: number;
+  snapshot: {
+    eligibleMembers: Array<{ uid: string; username: string; matrixLevel: number }>;
+    activeReferrerUids: string[];
+    reserveCents: number;
+    takenAt: string;
+  } | null;
+  createdBy: string;
+  createdAt: string;
+  reviewerUid?: string | null;
+  reviewedAt?: string | null;
+  approverUid?: string | null;
+  approvedAt?: string | null;
+  postedBy?: string | null;
+  postedAt?: string | null;
+  failureReason?: string | null;
+  updatedAt: string;
+}
+
 export interface CurrencyBalance {
   availableCents: number;
   reservedCents: number;
@@ -144,6 +233,8 @@ export interface WalletDoc {
   availableBalanceCents: number;
   reservedBalanceCents: number;
   fundedBalanceCents: number;
+  depositFundedCents: number;
+  bonusFundedCents: number;
   pendingRewardsCents: number;
   totalDepositsCents: number;
   totalInvestedCents: number;

@@ -4,6 +4,7 @@ import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { buildDefaultRewardPolicies, buildDefaultSystemConfig } from './config/defaults';
 import { PROMO_TIERS, POINTS_PER_REFERRAL } from './config/promoTiers';
+import { isWithdrawalWindowOpen, WITHDRAWAL_END_HOUR, WITHDRAWAL_START_HOUR } from './lib/timeWindow';
 import { centsToDollars, dollarsToCents, generateId, hashIp, makeIdempotencyKey } from './lib/crypto';
 import {
   adminReviewWithdrawalSchema,
@@ -11,6 +12,8 @@ import {
   adminRoleSchema,
   adminUserStatusSchema,
   adminVerifyUserSchema,
+  autoPoolConfigSchema,
+  autoPoolPeriodSchema,
   broadcastSchema,
   createDepositSchema,
   createSaleSchema,
@@ -37,6 +40,24 @@ import {
   type TokenVerifier,
 } from './middleware/auth';
 import { activateAccount, transferFundedBalance } from './services/activationService';
+import {
+  approvePoolPeriod,
+  calculatePoolPeriod,
+  createPoolPeriod,
+  postPoolPeriod,
+  reviewPoolPeriod,
+  snapshotPoolPeriod,
+} from './services/autoPoolDistribution';
+import {
+  calculatePoolAllocations,
+  getActivePoolConfig,
+  getAutoPoolOverview,
+  getEligibleMatrixMembers,
+  getPoolFinance,
+  savePoolConfig,
+  syncAutoPoolCompletions,
+  validateStageTransition,
+} from './services/autoPoolService';
 import { getAdminOverview, runFinancialReconciliation, writeAdminLog } from './services/adminService';
 import type { DbAdapter } from './services/firestoreAdapter';
 import { createEmptyWallet } from './services/ledgerService';
@@ -82,6 +103,9 @@ import type {
   LoginHistoryDoc,
   NotificationDoc,
   PaymentDoc,
+  PoolAllocationDoc,
+  PoolConfigDoc,
+  PoolPeriodDoc,
   ReconciliationReportDoc,
   ReferralDoc,
   RewardDoc,
@@ -182,6 +206,54 @@ function mapDomainErrorStatus(code: string): { status: number; message: string }
     INVALID_DEPOSIT_AMOUNT: {
       status: 400,
       message: 'Deposits must be in multiples of $20 ($20, $40, $60, …).',
+    },
+    WITHDRAWAL_WINDOW_CLOSED: {
+      status: 403,
+      message: `Withdrawals are open every Sunday, Wednesday and Friday from ${WITHDRAWAL_START_HOUR}:00 AM to ${WITHDRAWAL_END_HOUR}:00 PM. Please try again on the next withdrawal day.`,
+    },
+    INVALID_AUTO_POOL_LEVEL: { status: 400, message: 'Invalid Auto Pool level.' },
+    MATRIX_LEVEL_20_FULL: {
+      status: 409,
+      message: 'The 20-level matrix is full. No further placements are available.',
+    },
+    INVALID_POOL_CONFIG: { status: 400, message: 'Invalid Auto Pool level configuration.' },
+    POOL_CONFIG_NOT_100_PERCENT: {
+      status: 400,
+      message: 'Auto Pool level percentages must total exactly 100%.',
+    },
+    POOL_CONFIG_NOT_SET: { status: 400, message: 'Auto Pool level percentages have not been configured yet.' },
+    POOL_LEVEL_NOT_COMPLETED: { status: 400, message: 'That Auto Pool level is not complete yet.' },
+    POOL_LEVEL_ALREADY_RELEASED: { status: 409, message: 'That Auto Pool level has already been released.' },
+    POOL_PERIOD_ALREADY_IN_PROGRESS: {
+      status: 409,
+      message: 'A distribution for this level is already in progress.',
+    },
+    POOL_DISTRIBUTION_IN_PROGRESS: {
+      status: 409,
+      message: 'Finish the current Auto Pool distribution before starting another one.',
+    },
+    POOL_PERCENT_EXCEEDS_CONFIG: {
+      status: 400,
+      message: 'Release percentage cannot exceed the configured level percentage.',
+    },
+    INVALID_POOL_PERCENT: { status: 400, message: 'Enter a valid release percentage.' },
+    POOL_RESERVE_EMPTY: { status: 400, message: 'The Auto Pool reserve is empty.' },
+    POOL_RESERVE_INSUFFICIENT: {
+      status: 409,
+      message: 'The Auto Pool reserve is not sufficient for this release.',
+    },
+    POOL_FUNDING_TOO_SMALL: { status: 400, message: 'The calculated pool amount is too small to release.' },
+    POOL_NO_ELIGIBLE_MEMBERS: { status: 400, message: 'No eligible members found for this level.' },
+    POOL_PERIOD_NOT_FOUND: { status: 404, message: 'Distribution event not found.' },
+    POOL_SNAPSHOT_MISSING: { status: 400, message: 'Distribution snapshot is missing.' },
+    INVALID_POOL_STAGE: { status: 409, message: 'This distribution event cannot perform that action in its current stage.' },
+    SEPARATE_APPROVER_REQUIRED: {
+      status: 403,
+      message: 'A different authorised administrator must approve this distribution.',
+    },
+    POOL_BATCH_LIMIT_EXCEEDED: {
+      status: 409,
+      message: 'Too many recipients for a single release batch. Reduce the level or split the release.',
     },
     RECIPIENT_NOT_FOUND: { status: 404, message: 'Recipient account not found.' },
     RECIPIENT_ALREADY_ACTIVE: {
@@ -746,6 +818,7 @@ export function createApp(deps: AppDependencies) {
       const updatedUser = (await deps.db.getDoc<UserDoc>('users', req.userDoc!.uid)) ?? req.userDoc!;
       if (result.activated) {
         await tryAutoPlaceInMatrix(deps.db, getConfig, updatedUser);
+        await syncAutoPoolCompletions(deps.db);
       }
       const wallet = (await deps.db.getDoc<WalletDoc>('wallets', req.userDoc!.uid)) ?? createEmptyWallet(req.userDoc!.uid);
       res.json({ ...result, wallet });
@@ -1146,6 +1219,7 @@ export function createApp(deps: AppDependencies) {
       res.json({
         currencies: config.supportedCurrencies.filter((c) => c.enabled),
         withdrawalCoolingOffHours: config.withdrawalCoolingOffHours,
+        windowOpen: isWithdrawalWindowOpen(),
         providerConfigured: Boolean(process.env.NOWPAYMENTS_API_KEY && process.env.NOWPAYMENTS_API_KEY !== 'replace_with_rotated_nowpayments_api_key'),
       });
     })
@@ -1308,6 +1382,16 @@ export function createApp(deps: AppDependencies) {
       }
       const config = await getConfig();
       const headerIdem = req.headers['x-idempotency-key'];
+      let providerMaxCents: number | null = null;
+      try {
+        const limits = await deps.nowPayments.getCurrencyLimits();
+        const maxUsd = limits.get(parsed.data.currency.toLowerCase())?.maxUsd;
+        if (typeof maxUsd === 'number' && Number.isFinite(maxUsd) && maxUsd > 0) {
+          providerMaxCents = Math.min(dollarsToCents(maxUsd), 500_000); // $5,000 hard cap
+        }
+      } catch {
+        // Provider limit unavailable: fall back to the configured $5,000 cap.
+      }
       const withdrawal = await createWithdrawalRequest(deps.db, config, {
         user: req.userDoc!,
         amountUsd: parsed.data.amountUsd,
@@ -1315,6 +1399,7 @@ export function createApp(deps: AppDependencies) {
         network: parsed.data.network,
         destinationAddress: parsed.data.destinationAddress,
         destinationExtraId: parsed.data.destinationExtraId,
+        providerMaxWithdrawalCents: providerMaxCents,
         idempotencyKey:
           parsed.data.idempotencyKey ?? (typeof headerIdem === 'string' ? headerIdem : undefined),
       });
@@ -2507,7 +2592,11 @@ export function createApp(deps: AppDependencies) {
           ],
           // Deliberately does NOT touch availableBalanceCents or totalDepositsCents:
           // these funds are not verified crypto deposits or company revenue.
-          walletDelta: { fundedDeltaCents: amountCents },
+          walletDelta: {
+            fundedDeltaCents: amountCents,
+            depositFundedDeltaCents: 0,
+            bonusFundedDeltaCents: amountCents,
+          },
           nowIso,
         });
         createNotificationInTx(
@@ -2759,6 +2848,252 @@ export function createApp(deps: AppDependencies) {
     })
   );
 
+  // ---------------------------------------------------------------------------
+  // Auto Pool — 20-Level Global Forced Matrix Distribution
+  // ---------------------------------------------------------------------------
+  router.get(
+    '/auto-pool/dashboard',
+    requireAuth,
+    requireUserProfile,
+    asyncHandler(async (req, res) => {
+      const overview = await getAutoPoolOverview(deps.db);
+      const [mine, periods] = await Promise.all([
+        deps.db.query<PoolAllocationDoc>('poolAllocations', {
+          filters: [{ field: 'uid', op: '==', value: req.userDoc!.uid }],
+        }),
+        deps.db.listAll<PoolPeriodDoc>('poolPeriods'),
+      ]);
+      const postedIds = new Set(
+        periods.filter((p) => p.data.stage === 'POSTED').map((p) => p.id)
+      );
+      const memberRows = mine
+        .map((r) => r.data)
+        .filter((a) => postedIds.has(a.periodId))
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+      res.json({
+        totalLevels: overview.totalLevels,
+        totalNodes: overview.totalNodes,
+        completedLevels: overview.completedLevels,
+        inProgressLevels: overview.inProgressLevels,
+        // Members only see fill status, not remaining positions or progress percentages.
+        levels: overview.levels.map((l) => ({
+          level: l.level,
+          filled: l.completed,
+          released: l.released,
+        })),
+        myAllocations: memberRows,
+      });
+    })
+  );
+
+  router.get(
+    '/admin/auto-pool/overview',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (_req, res) => {
+      await syncAutoPoolCompletions(deps.db);
+      res.json(await getAutoPoolOverview(deps.db));
+    })
+  );
+
+  router.get(
+    '/admin/auto-pool/config',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (_req, res) => {
+      const [active, versions] = await Promise.all([
+        getActivePoolConfig(deps.db),
+        deps.db.listAll<PoolConfigDoc>('poolConfigs'),
+      ]);
+      res.json({
+        active,
+        versions: versions
+          .filter((v) => v.id !== 'active')
+          .map((v) => v.data)
+          .sort((a, b) => b.version - a.version),
+      });
+    })
+  );
+
+  router.put(
+    '/admin/auto-pool/config',
+    requireAuth,
+    requireUserProfile,
+    superAdmin,
+    asyncHandler(async (req, res) => {
+      const parsed = autoPoolConfigSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+        return;
+      }
+      const doc = await savePoolConfig(deps.db, parsed.data.levels, req.userDoc!.uid);
+      await writeAdminLog(deps.db, {
+        adminId: req.userDoc!.uid,
+        adminEmail: req.userDoc!.email,
+        adminRole: req.userDoc!.role,
+        action: 'AUTO_POOL_CONFIG_UPDATED',
+        affectedCollection: 'poolConfigs',
+        affectedRecord: `v${doc.version}`,
+        previousValue: null,
+        newValue: { version: doc.version, levels: doc.levels },
+        reason: 'Auto Pool allocation percentages configured',
+        ipHash: hashIp(getClientIp(req), deps.ipHashSalt),
+      });
+      res.json({ config: doc });
+    })
+  );
+
+  router.post(
+    '/admin/auto-pool/sync',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (_req, res) => {
+      const newlyCompleted = await syncAutoPoolCompletions(deps.db);
+      res.json({ newlyCompleted });
+    })
+  );
+
+  router.get(
+    '/admin/auto-pool/periods',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (_req, res) => {
+      const rows = await deps.db.listAll<PoolPeriodDoc>('poolPeriods');
+      res.json({ items: rows.map((r) => r.data).sort((a, b) => b.createdAt.localeCompare(a.createdAt)) });
+    })
+  );
+
+  router.post(
+    '/admin/auto-pool/periods',
+    requireAuth,
+    requireUserProfile,
+    superAdmin,
+    asyncHandler(async (req, res) => {
+      const parsed = autoPoolPeriodSchema.safeParse(req.body ?? {});
+      if (!parsed.success) {
+        res.status(400).json({ error: 'VALIDATION_ERROR', details: parsed.error.flatten() });
+        return;
+      }
+      const period = await createPoolPeriod(deps.db, {
+        ...parsed.data,
+        admin: req.userDoc!,
+      });
+      await writeAdminLog(deps.db, {
+        adminId: req.userDoc!.uid,
+        adminEmail: req.userDoc!.email,
+        adminRole: req.userDoc!.role,
+        action: 'AUTO_POOL_PERIOD_CREATED',
+        affectedCollection: 'poolPeriods',
+        affectedRecord: period.periodId,
+        previousValue: null,
+        newValue: { level: period.level, percentBps: period.percentBps, splitMode: period.splitMode },
+        reason: 'Auto Pool distribution draft created',
+        ipHash: hashIp(getClientIp(req), deps.ipHashSalt),
+      });
+      res.status(201).json({ period });
+    })
+  );
+
+  router.post(
+    '/admin/auto-pool/periods/:id/snapshot',
+    requireAuth,
+    requireUserProfile,
+    superAdmin,
+    asyncHandler(async (req, res) => {
+      const period = await snapshotPoolPeriod(deps.db, String(req.params.id), req.userDoc!.uid);
+      res.json({ period });
+    })
+  );
+
+  router.post(
+    '/admin/auto-pool/periods/:id/calculate',
+    requireAuth,
+    requireUserProfile,
+    superAdmin,
+    asyncHandler(async (req, res) => {
+      const period = await calculatePoolPeriod(deps.db, String(req.params.id));
+      res.json({ period });
+    })
+  );
+
+  router.post(
+    '/admin/auto-pool/periods/:id/review',
+    requireAuth,
+    requireUserProfile,
+    financeAdmin,
+    asyncHandler(async (req, res) => {
+      const period = await reviewPoolPeriod(deps.db, String(req.params.id), req.userDoc!.uid);
+      res.json({ period });
+    })
+  );
+
+  router.post(
+    '/admin/auto-pool/periods/:id/approve',
+    requireAuth,
+    requireUserProfile,
+    superAdmin,
+    asyncHandler(async (req, res) => {
+      // A single super admin may run the full workflow by default; set
+      // REQUIRE_SEPARATE_POOL_APPROVER=true once a second authorised approver exists.
+      const requireSeparate = process.env.REQUIRE_SEPARATE_POOL_APPROVER === 'true';
+      const period = await approvePoolPeriod(deps.db, String(req.params.id), req.userDoc!.uid, !requireSeparate);
+      await writeAdminLog(deps.db, {
+        adminId: req.userDoc!.uid,
+        adminEmail: req.userDoc!.email,
+        adminRole: req.userDoc!.role,
+        action: 'AUTO_POOL_PERIOD_APPROVED',
+        affectedCollection: 'poolPeriods',
+        affectedRecord: period.periodId,
+        previousValue: null,
+        newValue: { level: period.level, allocatedCents: period.allocatedCents },
+        reason: 'Auto Pool distribution approved',
+        ipHash: hashIp(getClientIp(req), deps.ipHashSalt),
+      });
+      res.json({ period });
+    })
+  );
+
+  router.post(
+    '/admin/auto-pool/periods/:id/post',
+    requireAuth,
+    requireUserProfile,
+    superAdmin,
+    asyncHandler(async (req, res) => {
+      const period = await postPoolPeriod(deps.db, String(req.params.id), req.userDoc!.uid);
+      await writeAdminLog(deps.db, {
+        adminId: req.userDoc!.uid,
+        adminEmail: req.userDoc!.email,
+        adminRole: req.userDoc!.role,
+        action: 'AUTO_POOL_PERIOD_POSTED',
+        affectedCollection: 'poolPeriods',
+        affectedRecord: period.periodId,
+        previousValue: null,
+        newValue: { level: period.level, allocatedCents: period.allocatedCents },
+        reason: 'Auto Pool distribution released',
+        ipHash: hashIp(getClientIp(req), deps.ipHashSalt),
+      });
+      res.json({ period });
+    })
+  );
+
+  router.get(
+    '/admin/auto-pool/allocations/:periodId',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const rows = await deps.db.query<PoolAllocationDoc>('poolAllocations', {
+        filters: [{ field: 'periodId', op: '==', value: String(req.params.periodId) }],
+        limit: 200,
+      });
+      res.json({ items: rows.map((r) => r.data) });
+    })
+  );
+
   // Never cache authenticated/financial API responses in browsers.
   app.use('/api', (_req, res, next) => {
     res.set('Cache-Control', 'no-store');
@@ -2778,7 +3113,7 @@ export function createApp(deps: AppDependencies) {
       return;
     }
     if (err.message.startsWith('NOWPAYMENTS_NOT_CONFIGURED') || err.message.startsWith('NOWPAYMENTS_PAYOUT_NOT_CONFIGURED')) {
-      res.status(503).json({ error: 'PAYMENT_PROVIDER_NOT_CONFIGURED', message: 'Payment provider credentials are not configured on the server.' });
+      res.status(503).json({ error: 'SERVICE_UNAVAILABLE', message: 'Deposits are temporarily unavailable. Please check back soon.' });
       return;
     }
     const mapped = mapDomainErrorStatus(err.message);

@@ -1,3 +1,4 @@
+import { AUTO_POOL_MAX_LEVEL } from '../config/autoPool';
 import type { MatrixMetaDoc, MatrixNodeDoc, PlacementSide, UserDoc } from '../types/domain';
 import type { DbAdapter } from './firestoreAdapter';
 
@@ -82,6 +83,10 @@ export async function placeMemberAtomically(
       }
 
       const parent = openCandidates[0].data;
+      // Auto Pool has exactly 20 levels (matrix node levels 0..20); never create level 21.
+      if (parent.level >= AUTO_POOL_MAX_LEVEL) {
+        throw new Error('MATRIX_LEVEL_20_FULL');
+      }
       if (parent.leftChildId === null) {
         parentId = parent.uid;
         placementSide = 'left';

@@ -16,6 +16,7 @@ import type {
 } from '../types/domain';
 import type { DbAdapter } from './firestoreAdapter';
 import { postLedgerTransactionInTx } from './ledgerService';
+import { executeRefundClawbackInTx, planRefundClawback } from './refundService';
 import { createNotification, createNotificationInTx } from './notificationService';
 import type { NowPaymentsClient } from './nowpaymentsClient';
 
@@ -295,6 +296,16 @@ export async function processNowPaymentsDepositWebhook(
     }
   }
 
+  // Pre-read clawback plan for post-activation refunds (all reads before transaction writes).
+  const refundPlan =
+    authoritativeStatus === 'refunded' && existing.credited && !existing.refundLedgerTxId
+      ? await planRefundClawback(db, existing, nowIso)
+      : null;
+  if (refundPlan?.alreadyProcessed) {
+    await logEvent(true, 'ignored', `Duplicate refund webhook for ${paymentId}.`);
+    return { httpStatus: 200, outcome: 'duplicate', message: 'Refund already processed' };
+  }
+
   // Step 5: Atomic state transition & idempotent ledger credit/reversal
   const txResult = await db.runTransaction(async (tx) => {
     const ref = { collection: 'payments', id: paymentId };
@@ -306,6 +317,11 @@ export async function processNowPaymentsDepositWebhook(
     const cmp = compareCryptoAmounts(actuallyPaidStr, p.expectedAmountCrypto);
 
     // Handle refund of a previously credited payment via immutable reversal ledger entry
+    if (authoritativeStatus === 'refunded' && p.credited && !p.refundLedgerTxId && refundPlan) {
+      const claw = await executeRefundClawbackInTx(tx, refundPlan, p, nowIso);
+      await logEvent(true, 'processed', `Refund clawback $${(claw.clawedBackCents / 100).toFixed(2)} for ${paymentId}.`);
+      return { outcome: 'processed' as const, message: 'Deposit refund recorded and commissions clawed back' };
+    }
     if (authoritativeStatus === 'refunded' && p.credited && !p.refundLedgerTxId) {
       const revRes = await postLedgerTransactionInTx(tx, {
         uid: p.uid,
@@ -323,6 +339,8 @@ export async function processNowPaymentsDepositWebhook(
         ],
         walletDelta: {
           fundedDeltaCents: -p.requestedAmountCents,
+          depositFundedDeltaCents: -p.requestedAmountCents,
+          bonusFundedDeltaCents: 0,
           totalDepositsDeltaCents: -p.requestedAmountCents,
         },
         cryptoAmount: actuallyPaidStr,
@@ -422,6 +440,8 @@ export async function processNowPaymentsDepositWebhook(
         ],
         walletDelta: {
           fundedDeltaCents: creditCents,
+          depositFundedDeltaCents: creditCents,
+          bonusFundedDeltaCents: 0,
           totalDepositsDeltaCents: creditCents,
         },
         cryptoAmount: actuallyPaidStr,

@@ -118,6 +118,24 @@ export const adminFundSchema = z.object({
   reason: z.string().trim().min(4).max(200).default('Admin funded account'),
 });
 
+export const autoPoolConfigSchema = z.object({
+  levels: z
+    .array(
+      z.object({
+        level: z.number().int().min(1).max(20),
+        percentBps: z.number().int().min(0).max(10000),
+      })
+    )
+    .length(20),
+});
+
+export const autoPoolPeriodSchema = z.object({
+  level: z.number().int().min(1).max(20),
+  percentBps: z.number().int().min(1).max(10000),
+  splitMode: z.enum(['equal', 'weighted']).default('equal'),
+  boostActiveReferrers: z.boolean().default(true),
+});
+
 export const promoAwardSchema = z.object({
   tier: z.number().int().min(1).max(7),
 });

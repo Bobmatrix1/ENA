@@ -12,6 +12,7 @@ import type {
   WalletDoc,
   WithdrawalDoc,
 } from '../types/domain';
+import { getPoolFinance } from './autoPoolService';
 import type { DbAdapter } from './firestoreAdapter';
 import type { NowPaymentsClient } from './nowpaymentsClient';
 
@@ -235,6 +236,7 @@ export async function getAdminOverview(db: DbAdapter) {
       0,
       verifiedSalesCents + withdrawalFeesCents - outstandingRewardsCents - paidRewardsCents
     ),
+    poolReserveCents: (await getPoolFinance(db)).reserveCents,
     matrix: {
       totalNodes: matrixMeta?.totalNodes ?? 0,
       maxLevel: matrixMeta?.maxLevel ?? 0,

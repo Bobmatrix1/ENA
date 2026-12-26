@@ -35,6 +35,7 @@ function createHarness() {
       };
     },
     async getMinAmount() { return { min_amount: 20 }; },
+        async getCurrencyLimits() { return new Map(); },
     async createPayment(input) {
       const id = String(++seq);
       const payAmount = Number((input.priceAmountUsd * 0.9983).toFixed(6));
@@ -96,12 +97,12 @@ function createHarness() {
     },
   });
 
-  async function registerMember(token: string, uid: string, username: string, status: UserDoc['accountStatus'] = 'inactive') {
+  async function registerMember(token: string, uid: string, username: string, status: UserDoc['accountStatus'] = 'inactive', sponsorUsername?: string) {
     tokens.set(token, { uid, email: `${username}@test.com`, emailVerified: true });
     await request(app)
       .post('/api/auth/register')
       .set('Authorization', `Bearer ${token}`)
-      .send({ username, firstName: username, country: 'United States of America' })
+      .send({ username, firstName: username, country: 'United States of America', sponsorUsername })
       .expect(201);
     await db.updateDoc('users', uid, { accountStatus: status, verificationStatus: 'verified', emailVerified: true });
   }
@@ -278,5 +279,59 @@ describe('Deposit Payment Flows (failed / success / normal settlement)', () => {
     expect(wallet.fundedBalanceCents).toBe(2000);
     expect(wallet.totalDepositsCents).toBe(4000);
     expect((await db.getDoc<UserDoc>('users', 'u1'))?.accountStatus).toBe('active');
+  });
+
+  it('claws back commissions and investment if a deposit is refunded after activation', async () => {
+    const { app, db, registerMember, ipn } = createHarness();
+    await registerMember('tok_sponsor', 's1', 'sponsor');
+    await registerMember('tok_ref', 'r1', 'referred', 'inactive', 'sponsor');
+    await db.updateDoc('users', 's1', { accountStatus: 'active' });
+    await db.updateDoc('users', 'r1', { sponsorId: 's1' });
+
+    const created = await request(app)
+      .post('/api/payments/deposits')
+      .set('Authorization', 'Bearer tok_ref')
+      .send({ amountUsd: 20, currency: 'usdttrc20', network: 'TRC20' })
+      .expect(201);
+    const payment: PaymentDoc = created.body.payment;
+    const finished = ipn(payment, 'finished', Number(payment.expectedAmountCrypto), '0xtx123');
+    await request(app)
+      .post('/api/webhooks/nowpayments')
+      .set('x-nowpayments-sig', finished.sig)
+      .send(finished.payload)
+      .expect(200);
+
+    await request(app)
+      .post('/api/auth/activate-account')
+      .set('Authorization', 'Bearer tok_ref')
+      .expect(200);
+    expect((await db.getDoc<WalletDoc>('wallets', 's1'))?.availableBalanceCents).toBe(400);
+
+    // Provider refunds the deposit after activation
+    const refunded = ipn(payment, 'refunded', 0);
+    const res = await request(app)
+      .post('/api/webhooks/nowpayments')
+      .set('x-nowpayments-sig', refunded.sig)
+      .send(refunded.payload)
+      .expect(200);
+    expect(res.body.outcome).toBe('processed');
+
+    expect((await db.getDoc<WalletDoc>('wallets', 's1'))?.availableBalanceCents).toBe(0);
+    const member = (await db.getDoc<WalletDoc>('wallets', 'r1'))!;
+    expect(member.totalInvestedCents).toBe(0);
+    expect((await db.getDoc<UserDoc>('users', 'r1'))?.accountStatus).toBe('inactive');
+    const fin = (await db.getDoc<{ netRevenueCents: number; reserveCents: number }>('companyFinance', 'autoPool')) ?? {
+      netRevenueCents: 0, reserveCents: 0,
+    };
+    expect(fin.netRevenueCents).toBe(0);
+    expect(fin.reserveCents).toBe(0);
+
+    // Duplicate refund IPN is ignored (no double reversal)
+    const dup = await request(app)
+      .post('/api/webhooks/nowpayments')
+      .set('x-nowpayments-sig', refunded.sig)
+      .send(refunded.payload)
+      .expect(200);
+    expect(dup.body.outcome).toBe('duplicate');
   });
 });

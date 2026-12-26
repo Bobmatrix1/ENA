@@ -109,7 +109,7 @@ export function TransactionsPage() {
           filtered.length === 0 ? (
             <EmptyState
               icon={search ? <Search className="h-5 w-5" /> : <ArrowDownUp className="h-5 w-5" />}
-              title="No matching ledger entries"
+              title="No matching activity"
               description="Your balance changes will appear here."
             />
           ) : (

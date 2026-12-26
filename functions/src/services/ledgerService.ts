@@ -15,6 +15,8 @@ export function createEmptyWallet(uid: string, nowIso = new Date().toISOString()
     availableBalanceCents: 0,
     reservedBalanceCents: 0,
     fundedBalanceCents: 0,
+    depositFundedCents: 0,
+    bonusFundedCents: 0,
     pendingRewardsCents: 0,
     totalDepositsCents: 0,
     totalInvestedCents: 0,
@@ -29,6 +31,8 @@ export interface WalletDelta {
   availableDeltaCents?: number;
   reservedDeltaCents?: number;
   fundedDeltaCents?: number;
+  depositFundedDeltaCents?: number;
+  bonusFundedDeltaCents?: number;
   pendingRewardsDeltaCents?: number;
   totalDepositsDeltaCents?: number;
   totalInvestedDeltaCents?: number;
@@ -122,6 +126,8 @@ export async function postLedgerTransactionInTx(
   const d = input.walletDelta;
   const nextAvailable = currentWallet.availableBalanceCents + Math.trunc(d.availableDeltaCents ?? 0);
   const nextReserved = currentWallet.reservedBalanceCents + Math.trunc(d.reservedDeltaCents ?? 0);
+  const nextDepositFunded = (currentWallet.depositFundedCents ?? 0) + Math.trunc(d.depositFundedDeltaCents ?? 0);
+  const nextBonusFunded = (currentWallet.bonusFundedCents ?? 0) + Math.trunc(d.bonusFundedDeltaCents ?? 0);
   const nextFunded = (currentWallet.fundedBalanceCents ?? 0) + Math.trunc(d.fundedDeltaCents ?? 0);
   const nextInvested = (currentWallet.totalInvestedCents ?? 0) + Math.trunc(d.totalInvestedDeltaCents ?? 0);
   const nextPendingRewards =
@@ -133,8 +139,11 @@ export async function postLedgerTransactionInTx(
   if (nextReserved < 0) {
     throw new Error('INSUFFICIENT_RESERVED_BALANCE');
   }
-  if (nextFunded < 0) {
+  if (nextFunded < 0 || nextDepositFunded < 0 || nextBonusFunded < 0) {
     throw new Error('INSUFFICIENT_FUNDED_BALANCE');
+  }
+  if (nextDepositFunded + nextBonusFunded !== nextFunded) {
+    throw new Error('FUNDED_BALANCE_SPLIT_INVALID');
   }
   if (nextInvested < 0) {
     throw new Error('INSUFFICIENT_INVESTED_BALANCE');
@@ -160,6 +169,8 @@ export async function postLedgerTransactionInTx(
     availableBalanceCents: nextAvailable,
     reservedBalanceCents: nextReserved,
     fundedBalanceCents: nextFunded,
+    depositFundedCents: nextDepositFunded,
+    bonusFundedCents: nextBonusFunded,
     pendingRewardsCents: nextPendingRewards,
     totalDepositsCents:
       currentWallet.totalDepositsCents + Math.trunc(d.totalDepositsDeltaCents ?? 0),

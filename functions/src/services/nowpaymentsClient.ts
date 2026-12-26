@@ -46,6 +46,7 @@ export interface NowPaymentsClient {
   getCurrencies(): Promise<string[]>;
   getEstimate(amountUsd: number, payCurrency: string): Promise<NowPaymentsEstimateResponse>;
   getMinAmount(payCurrency: string): Promise<{ min_amount: number; fiat_equivalent?: number }>;
+  getCurrencyLimits(): Promise<Map<string, { minUsd?: number; maxUsd?: number }>>;
   createPayment(input: {
     priceAmountUsd: number;
     payCurrency: string;
@@ -213,6 +214,20 @@ export function createNowPaymentsClient(cfg: NowPaymentsConfig): NowPaymentsClie
       return request<{ min_amount: number; fiat_equivalent?: number }>(
         `/min-amount?${q.toString()}`
       );
+    },
+
+    async getCurrencyLimits() {
+      const res = await request<{
+        currencies: Array<{ currency: string; min_amount?: number | null; max_amount?: number | null }>;
+      }>('/currencies?fixed_rate=true');
+      const limits = new Map<string, { minUsd?: number; maxUsd?: number }>();
+      for (const c of res.currencies ?? []) {
+        limits.set(c.currency.toLowerCase(), {
+          minUsd: typeof c.min_amount === 'number' ? c.min_amount : undefined,
+          maxUsd: typeof c.max_amount === 'number' ? c.max_amount : undefined,
+        });
+      }
+      return limits;
     },
 
     async createPayment(input) {

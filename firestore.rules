@@ -184,6 +184,34 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Auto Pool: completions, configs, distribution events and reserve accounting
+    match /companyFinance/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /matrixCompletions/{levelId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /poolConfigs/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /poolPeriods/{periodId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /poolAllocations/{allocationId} {
+      allow read: if isAuthenticated() && (
+        resource.data.uid == request.auth.uid || isAdmin()
+      );
+      allow write: if false;
+    }
+
     // Default deny everything else
     match /{document=**} {
       allow read, write: if false;

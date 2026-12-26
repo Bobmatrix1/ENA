@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../functions/src/app';
 import { buildDefaultSystemConfig } from '../functions/src/config/defaults';
 import { computeNowPaymentsSignature } from '../functions/src/lib/crypto';
@@ -39,6 +39,7 @@ function createTestHarness() {
     async getMinAmount() {
       return { min_amount: 10, fiat_equivalent: 10 };
     },
+    async getCurrencyLimits() { return new Map(); },
     async createPayment(input) {
       const id = String(++paymentSeq);
       providerPayments.set(id, {
@@ -122,7 +123,12 @@ function createTestHarness() {
 }
 
 describe('NOWPayments Deposits, Withdrawals, RBAC & Security Controls', () => {
+  afterEach(() => vi.useRealTimers());
+
   it('blocks unverified users, verifies IPN signatures, handles partial/overpaid/duplicate/refund states', async () => {
+    // Wednesday 2:00 PM UTC — authoritative withdrawal window is open
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-23T14:00:00.000Z'));
     const { app, db, providerPayments, tokens } = createTestHarness();
     tokens.set('tok_alice', { uid: 'alice', email: 'alice@test.com', emailVerified: true });
     tokens.set('tok_bob', { uid: 'bob', email: 'bob@test.com', emailVerified: true });
@@ -409,6 +415,7 @@ describe('NOWPayments Deposits, Withdrawals, RBAC & Security Controls', () => {
         async getCurrencies() { return ['usdttrc20']; },
         async getEstimate() { return { currency_from: 'usd', amount_from: 20, currency_to: 'usdttrc20', estimated_amount: 19.94 }; },
         async getMinAmount() { return { min_amount: 20 }; },
+        async getCurrencyLimits() { return new Map(); },
         async createPayment(input) {
           return {
             payment_id: '9001',
