@@ -13,7 +13,6 @@ import {
   Menu,
   Settings,
   ShieldCheck,
-  Waves,
   User,
   Users,
   Wallet,
@@ -29,7 +28,6 @@ const NAV_ITEMS = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, exact: true },
   { to: '/referrals', label: 'Referrals', icon: Users },
   { to: '/wallet', label: 'Wallet', icon: Wallet },
-  { to: '/auto-pool', label: 'Auto Pool', icon: Waves },
   { to: '/skill-acquisition', label: 'Skill Acquisition', icon: GraduationCap },
   { to: '/transactions', label: 'Transactions', icon: ArrowDownUp },
   { to: '/withdrawals', label: 'Withdrawals', icon: ArrowUpRight },
@@ -41,7 +39,7 @@ const NAV_ITEMS = [
 // Five primary destinations for the mobile bottom bar.
 const MOBILE_NAV_ITEMS = [
   { to: '/', label: 'Home', icon: LayoutDashboard, exact: true },
-  { to: '/auto-pool', label: 'Auto Pool', icon: Waves },
+  { to: '/skill-acquisition', label: 'Skills', icon: GraduationCap },
   { to: '/wallet', label: 'Wallet', icon: Wallet },
   { to: '/referrals', label: 'Referrals', icon: Users },
   { to: '/profile', label: 'Profile', icon: User },
