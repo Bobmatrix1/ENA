@@ -59,6 +59,29 @@ import {
   validateStageTransition,
 } from './services/autoPoolService';
 import { getAdminOverview, runFinancialReconciliation, writeAdminLog } from './services/adminService';
+import {
+  adminAssignTutor,
+  adminIssueCertificate,
+  adminRecordTraining,
+  adminUpdateCommunityStatus,
+  adminUpdateMemberSkill,
+  createCommunity,
+  createSkill,
+  deleteSkill,
+  exportCommunitiesCsv,
+  getCommunityByInviteCode,
+  getCommunityDetails,
+  getCommunityPreview,
+  getSkillAcquisitionDashboard,
+  joinCommunity,
+  learningMethodFromString,
+  recalcCommunityTotals,
+  syncCommunityContributionsForUser,
+  updateLearningMethod,
+  updateSkill,
+  communityStatusFromString,
+} from './services/skillService';
+import { backfillLegacyPoints } from './services/pointsService';
 import type { DbAdapter } from './services/firestoreAdapter';
 import { createEmptyWallet } from './services/ledgerService';
 import {
@@ -301,6 +324,23 @@ function mapDomainErrorStatus(code: string): { status: number; message: string }
       status: 409,
       message: 'Cannot release funds for a completed withdrawal.',
     },
+    INVALID_SKILL: { status: 400, message: 'Enter a valid skill name and category.' },
+    SKILL_NOT_FOUND: { status: 404, message: 'That skill is not available.' },
+    SKILL_IN_USE: { status: 409, message: 'That skill is assigned to members and cannot be removed.' },
+    INVALID_COMMUNITY: { status: 400, message: 'Enter a community name and location.' },
+    COMMUNITY_ALREADY_CREATED: { status: 409, message: 'You have already created a community.' },
+    COMMUNITY_NOT_FOUND: { status: 404, message: 'Community not found.' },
+    ALREADY_COMMUNITY_MEMBER: { status: 409, message: 'You have already joined this community.' },
+    LEADER_ONLY: { status: 403, message: 'Only the community leader can do that.' },
+    COMMUNITY_NOT_QUALIFIED: { status: 409, message: 'This community has not reached 300 verified qualifying points.' },
+    COMMUNITY_OR_SKILL_NOT_FOUND: { status: 404, message: 'Community or skill not found.' },
+    MEMBER_OR_SKILL_NOT_FOUND: { status: 404, message: 'Member or skill not found.' },
+    MEMBER_NOT_FOUND: { status: 404, message: 'Community member not found.' },
+    CERTIFICATE_PREREQUISITES_MISSING: { status: 409, message: 'Training record is missing for this member.' },
+    CERTIFICATE_NOT_ELIGIBLE: { status: 409, message: 'The member must complete training and pass the verified assessment first.' },
+    CERTIFICATE_ALREADY_ISSUED: { status: 409, message: 'A certificate has already been issued for this skill.' },
+    INVALID_COMMUNITY_STATUS: { status: 400, message: 'Invalid community status.' },
+    INVALID_LEARNING_METHOD: { status: 400, message: 'Invalid learning method.' },
     USER_NOT_FOUND: { status: 404, message: 'User not found.' },
     TARGET_REQUIRED: { status: 400, message: 'Provide a user UID or username.' },
     CONFLICTING_TARGET: {
@@ -819,6 +859,11 @@ export function createApp(deps: AppDependencies) {
       if (result.activated) {
         await tryAutoPlaceInMatrix(deps.db, getConfig, updatedUser);
         await syncAutoPoolCompletions(deps.db);
+        if (updatedUser.sponsorId) {
+          await import('./services/skillSyncService').then((m) =>
+            m.syncCommunitiesForPointsUid(deps.db, updatedUser.sponsorId!)
+          );
+        }
       }
       const wallet = (await deps.db.getDoc<WalletDoc>('wallets', req.userDoc!.uid)) ?? createEmptyWallet(req.userDoc!.uid);
       res.json({ ...result, wallet });
@@ -3093,6 +3138,403 @@ export function createApp(deps: AppDependencies) {
       res.json({ items: rows.map((r) => r.data) });
     })
   );
+
+  // ---------------------------------------------------------------------------
+  // Skill Acquisition & Community Learning
+  // ---------------------------------------------------------------------------
+  const communityLimiter = deps.disableRateLimit
+    ? (_req: Request, _res: Response, next: NextFunction) => next()
+    : rateLimit({ windowMs: 60_000, max: 10, standardHeaders: true, legacyHeaders: false });
+
+  router.get(
+    '/skills',
+    requireAuth,
+    requireUserProfile,
+    asyncHandler(async (req, res) => {
+      const skills = await import('./services/skillService').then((m) =>
+        m.listSkills(deps.db, req.query.all === 'true' && anyAdminPublic(req.userDoc!.role))
+      );
+      res.json({ skills });
+    })
+  );
+
+  function anyAdminPublic(role: string): boolean {
+    return role === 'support' || role === 'finance' || role === 'super_admin';
+  }
+
+  router.get(
+    '/communities/preview/:inviteCode',
+    asyncHandler(async (req, res) => {
+      const preview = await getCommunityPreview(deps.db, String(req.params.inviteCode));
+      if (!preview) {
+        res.status(404).json({ error: 'COMMUNITY_NOT_FOUND', message: 'Community not found.' });
+        return;
+      }
+      // Public preview never exposes private member info or contribution history.
+      res.json({ preview });
+    })
+  );
+
+  router.get(
+    '/skill-acquisition/dashboard',
+    requireAuth,
+    requireUserProfile,
+    asyncHandler(async (req, res) => {
+      res.json({ dashboard: await getSkillAcquisitionDashboard(deps.db, req.userDoc!.uid) });
+    })
+  );
+
+  router.post(
+    '/communities',
+    requireAuth,
+    requireUserProfile,
+    communityLimiter,
+    asyncHandler(async (req, res) => {
+      const name = sanitizeText(typeof req.body?.name === 'string' ? req.body.name : '');
+      const description = sanitizeText(typeof req.body?.description === 'string' ? req.body.description : '');
+      const location = sanitizeText(typeof req.body?.location === 'string' ? req.body.location : '');
+      const method = learningMethodFromString(String(req.body?.preferredLearningMethod ?? ''));
+      const coverImageUrl =
+        typeof req.body?.coverImageUrl === 'string' && req.body.coverImageUrl.trim()
+          ? sanitizeText(req.body.coverImageUrl)
+          : null;
+      const appUrl = (process.env.PUBLIC_APP_URL ?? '').replace(/\/$/, '');
+      const community = await createCommunity(
+        deps.db,
+        req.userDoc!,
+        { name, description, location, preferredLearningMethod: method, coverImageUrl: coverImageUrl ?? undefined },
+        appUrl || `${req.protocol}://${req.get('host')}`
+      );
+      res.status(201).json({ community });
+    })
+  );
+
+  router.post(
+    '/communities/join',
+    requireAuth,
+    requireUserProfile,
+    communityLimiter,
+    asyncHandler(async (req, res) => {
+      const inviteCode = String(req.body?.inviteCode ?? '').trim();
+      const skillId = String(req.body?.skillId ?? '').trim();
+      const membership = await joinCommunity(deps.db, req.userDoc!, inviteCode, skillId);
+      res.status(201).json({ membership });
+    })
+  );
+
+  router.get(
+    '/communities/:communityId',
+    requireAuth,
+    requireUserProfile,
+    asyncHandler(async (req, res) => {
+      const communityId = String(req.params.communityId);
+      const details = await getCommunityDetails(deps.db, communityId);
+      if (!details) {
+        res.status(404).json({ error: 'COMMUNITY_NOT_FOUND' });
+        return;
+      }
+      const isAdmin = anyAdminPublic(req.userDoc!.role);
+      const isLeader = details.community.leaderId === req.userDoc!.uid;
+      const isMember = details.members.some((m) => m.userId === req.userDoc!.uid);
+      if (!isAdmin && !isLeader && !isMember) {
+        res.status(403).json({ error: 'FORBIDDEN' });
+        return;
+      }
+      // Members see leaderboard + their own contributions; admins see full breakdown.
+      const visibleMembers = isAdmin
+        ? details.members
+        : details.members.map((m) =>
+            m.userId === req.userDoc!.uid
+              ? m
+              : { ...m, email: '', phone: null, pointsBaselineAtJoin: 0 }
+          );
+      res.json({
+        community: details.community,
+        members: visibleMembers,
+        contributions: isAdmin ? details.contributions : details.contributions.filter((c) => c.userId === req.userDoc!.uid),
+        tutorAssignments: details.tutorAssignments,
+        trainingRecords: isAdmin
+          ? details.trainingRecords
+          : details.trainingRecords.filter((t) => t.userId === req.userDoc!.uid),
+        certificates: isAdmin
+          ? details.certificates
+          : details.certificates.filter((c) => c.userId === req.userDoc!.uid),
+        distinctSkills: details.distinctSkills,
+      });
+    })
+  );
+
+  router.patch(
+    '/communities/:communityId/learning-method',
+    requireAuth,
+    requireUserProfile,
+    communityLimiter,
+    asyncHandler(async (req, res) => {
+      const method = learningMethodFromString(String(req.body?.preferredLearningMethod ?? ''));
+      const community = await updateLearningMethod(
+        deps.db,
+        String(req.params.communityId),
+        req.userDoc!.uid,
+        method
+      );
+      res.json({ community });
+    })
+  );
+
+  router.get(
+    '/certificates/verify/:certificateNumber',
+    asyncHandler(async (req, res) => {
+      const result = await import('./services/skillService').then((m) =>
+        m.verifyCertificate(deps.db, String(req.params.certificateNumber))
+      );
+      res.json(result);
+    })
+  );
+
+  // Admin — Skill Acquisition Management
+  router.get(
+    '/admin/skill-acquisition/communities',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (_req, res) => {
+      const all = await deps.db.listAll<import('./types/domain').CommunityDoc>('communities');
+      const members = await deps.db.listAll<import('./types/domain').CommunityMemberDoc>('communityMembers');
+      const items = all
+        .map((c) => ({
+          ...c.data,
+          distinctSkills: new Set(
+            members.filter((m) => m.data.communityId === c.id).map((m) => m.data.selectedSkillId)
+          ).size,
+        }))
+        .sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+      res.json({ items });
+    })
+  );
+
+  router.get(
+    '/admin/skill-acquisition/communities/:communityId',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const details = await getCommunityDetails(deps.db, String(req.params.communityId));
+      if (!details) {
+        res.status(404).json({ error: 'COMMUNITY_NOT_FOUND' });
+        return;
+      }
+      res.json(details);
+    })
+  );
+
+  router.get(
+    '/admin/skill-acquisition/export.csv',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const csv = await exportCommunitiesCsv(deps.db, req.userDoc!, hashIp(getClientIp(req), deps.ipHashSalt), {
+        communityId: typeof req.query.communityId === 'string' ? req.query.communityId : undefined,
+        skillId: typeof req.query.skillId === 'string' ? req.query.skillId : undefined,
+        status: typeof req.query.status === 'string' ? req.query.status : undefined,
+      });
+      res.set('Content-Type', 'text/csv; charset=utf-8');
+      res.set('Content-Disposition', 'attachment; filename="ena-skill-acquisition.csv"');
+      res.send(csv);
+    })
+  );
+
+  router.get(
+    '/admin/skill-acquisition/skills',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (_req, res) => {
+      const skills = await import('./services/skillService').then((m) => m.listSkills(deps.db, false));
+      res.json({ skills });
+    })
+  );
+
+  router.post(
+    '/admin/skill-acquisition/skills',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const skill = await createSkill(
+        deps.db,
+        {
+          name: String(req.body?.name ?? ''),
+          category: String(req.body?.category ?? '') as import('./types/domain').SkillDoc['category'],
+          description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+        },
+        req.userDoc!,
+        hashIp(getClientIp(req), deps.ipHashSalt)
+      );
+      res.status(201).json({ skill });
+    })
+  );
+
+  router.patch(
+    '/admin/skill-acquisition/skills/:skillId',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const skill = await updateSkill(
+        deps.db,
+        String(req.params.skillId),
+        {
+          name: typeof req.body?.name === 'string' ? req.body.name : undefined,
+          category: req.body?.category as import('./types/domain').SkillDoc['category'] | undefined,
+          description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+          isActive: typeof req.body?.isActive === 'boolean' ? req.body.isActive : undefined,
+        },
+        req.userDoc!,
+        hashIp(getClientIp(req), deps.ipHashSalt)
+      );
+      res.json({ skill });
+    })
+  );
+
+  router.delete(
+    '/admin/skill-acquisition/skills/:skillId',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      await deleteSkill(
+        deps.db,
+        String(req.params.skillId),
+        req.userDoc!,
+        hashIp(getClientIp(req), deps.ipHashSalt)
+      );
+      res.json({ ok: true });
+    })
+  );
+
+  router.patch(
+    '/admin/skill-acquisition/communities/:communityId/status',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const status = communityStatusFromString(String(req.body?.qualificationStatus ?? ''));
+      const community = await adminUpdateCommunityStatus(
+        deps.db,
+        String(req.params.communityId),
+        status,
+        req.userDoc!,
+        hashIp(getClientIp(req), deps.ipHashSalt)
+      );
+      res.json({ community });
+    })
+  );
+
+  router.post(
+    '/admin/skill-acquisition/tutors',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const assignment = await adminAssignTutor(
+        deps.db,
+        {
+          communityId: String(req.body?.communityId ?? ''),
+          skillId: String(req.body?.skillId ?? ''),
+          tutorName: String(req.body?.tutorName ?? ''),
+          learningMethod: learningMethodFromString(String(req.body?.learningMethod ?? 'Online Classes')),
+          schedule: String(req.body?.schedule ?? ''),
+          startDate: String(req.body?.startDate ?? ''),
+          completionDate: typeof req.body?.completionDate === 'string' ? req.body.completionDate : undefined,
+        },
+        req.userDoc!,
+        hashIp(getClientIp(req), deps.ipHashSalt),
+        process.env.PUBLIC_APP_URL ?? ''
+      );
+      res.status(201).json({ assignment });
+    })
+  );
+
+  router.patch(
+    '/admin/skill-acquisition/members/:communityId/:userId/skill',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const member = await adminUpdateMemberSkill(
+        deps.db,
+        String(req.params.communityId),
+        String(req.params.userId),
+        String(req.body?.skillId ?? ''),
+        req.userDoc!,
+        String(req.body?.reason ?? ''),
+        hashIp(getClientIp(req), deps.ipHashSalt)
+      );
+      res.json({ member });
+    })
+  );
+
+  router.post(
+    '/admin/skill-acquisition/training',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const record = await adminRecordTraining(
+        deps.db,
+        {
+          communityId: String(req.body?.communityId ?? ''),
+          userId: String(req.body?.userId ?? ''),
+          attendancePercent: Number(req.body?.attendancePercent ?? 0),
+          assessmentScore: Number(req.body?.assessmentScore ?? 0),
+          passed: Boolean(req.body?.passed),
+          tutorVerified: Boolean(req.body?.tutorVerified),
+          tutorFeedback: typeof req.body?.tutorFeedback === 'string' ? req.body.tutorFeedback : undefined,
+        },
+        req.userDoc!,
+        hashIp(getClientIp(req), deps.ipHashSalt),
+        process.env.PUBLIC_APP_URL ?? ''
+      );
+      res.status(201).json({ record });
+    })
+  );
+
+  router.post(
+    '/admin/skill-acquisition/certificates',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (req, res) => {
+      const certificate = await adminIssueCertificate(
+        deps.db,
+        String(req.body?.communityId ?? ''),
+        String(req.body?.userId ?? ''),
+        req.userDoc!,
+        hashIp(getClientIp(req), deps.ipHashSalt),
+        process.env.PUBLIC_APP_URL ?? ''
+      );
+      res.status(201).json({ certificate });
+    })
+  );
+
+  router.post(
+    '/admin/skill-acquisition/reconcile',
+    requireAuth,
+    requireUserProfile,
+    anyAdmin,
+    asyncHandler(async (_req, res) => {
+      const users = await deps.db.listAll<UserDoc>('users');
+      for (const u of users) {
+        await syncCommunityContributionsForUser(deps.db, u.id);
+      }
+      const backfilled = await backfillLegacyPoints(deps.db);
+      res.json({ ok: true, usersChecked: users.length, legacyPointsBackfilled: backfilled });
+    })
+  );
+
+  void recalcCommunityTotals;
+  void getCommunityByInviteCode;
 
   // Never cache authenticated/financial API responses in browsers.
   app.use('/api', (_req, res, next) => {

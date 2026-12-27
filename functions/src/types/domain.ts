@@ -222,6 +222,136 @@ export interface PoolPeriodDoc {
   updatedAt: string;
 }
 
+// ---------------------------------------------------------------------------
+// Skill Acquisition & Community Learning
+// ---------------------------------------------------------------------------
+export interface SkillDoc {
+  skillId: string;
+  name: string;
+  category: 'Technology' | 'Business & Entrepreneurship' | 'Creative Skills' | 'Practical Skills';
+  description?: string;
+  isActive: boolean;
+  createdAt: string;
+}
+
+export interface PointsLedgerDoc {
+  entryId: string;
+  uid: string; // earning member (sponsor)
+  deltaPoints: number; // +10 or -10
+  sourceUid: string; // referred member whose activation earned the points
+  sourceActivationTxId: string;
+  status: 'credited' | 'reversed';
+  reason: string;
+  createdAt: string;
+  reversedAt?: string | null;
+}
+
+export type LearningMethod = 'Physical Classes' | 'Online Classes' | 'Both';
+export type CommunityQualificationStatus =
+  | 'Awaiting Qualification'
+  | 'Qualified – Awaiting Tutor Assignment'
+  | 'Tutor Assigned'
+  | 'Training Scheduled'
+  | 'Training in Progress'
+  | 'Assessment Pending'
+  | 'Training Completed'
+  | 'Archived';
+
+export interface CommunityDoc {
+  communityId: string;
+  name: string;
+  description: string;
+  location: string;
+  leaderId: string;
+  leaderUsername: string;
+  inviteCode: string;
+  inviteUrl: string;
+  coverImageUrl?: string | null;
+  preferredLearningMethod: LearningMethod;
+  totalMembers: number;
+  totalQualifyingPoints: number;
+  qualificationTarget: number; // 300
+  qualificationStatus: CommunityQualificationStatus;
+  qualificationMilestoneLocked: boolean;
+  qualifiedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommunityMemberDoc {
+  membershipId: string; // `${communityId}_${userId}`
+  communityId: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  phone?: string | null;
+  selectedSkillId: string;
+  selectedSkillName: string;
+  pointsBaselineAtJoin: number;
+  qualifyingPoints: number;
+  joinedAt: string;
+  learningMethod: LearningMethod;
+  tutorAssignmentStatus: 'Not Assigned' | 'Assigned' | 'Completed';
+  trainingStatus: 'Not Started' | 'Scheduled' | 'In Progress' | 'Assessment Pending' | 'Completed';
+  certificateStatus: 'Not Issued' | 'Issued';
+}
+
+export interface CommunityContributionDoc {
+  contributionId: string; // `${communityId}_${userId}_${entryId}`
+  communityId: string;
+  userId: string;
+  originalPointsTransactionId: string; // pointsLedger.entryId
+  pointsAmount: number;
+  contributionStatus: 'credited' | 'reversed';
+  createdAt: string;
+  reversedAt?: string | null;
+}
+
+export interface TutorAssignmentDoc {
+  assignmentId: string;
+  communityId: string;
+  skillId: string;
+  skillName: string;
+  tutorName: string;
+  learningMethod: LearningMethod;
+  schedule: string;
+  startDate: string;
+  completionDate?: string | null;
+  status: 'Assigned' | 'Scheduled' | 'In Progress' | 'Completed' | 'Cancelled';
+  createdAt: string;
+}
+
+export interface TrainingRecordDoc {
+  recordId: string; // `${communityId}_${userId}`
+  communityId: string;
+  userId: string;
+  skillId: string;
+  attendancePercent: number;
+  assessmentScore: number | null;
+  passed: boolean;
+  tutorVerified: boolean;
+  completionStatus: 'In Progress' | 'Passed' | 'Failed';
+  tutorFeedback?: string | null;
+  completedAt?: string | null;
+  updatedAt: string;
+}
+
+export interface CertificateDoc {
+  certificateId: string;
+  certificateNumber: string;
+  verificationCode: string;
+  userId: string;
+  memberName: string;
+  communityId: string;
+  communityName: string;
+  skillId: string;
+  skillName: string;
+  issuedAt: string;
+  verificationStatus: 'valid' | 'revoked';
+  verificationUrl: string;
+  authorizedSignature: string;
+}
+
 export interface CurrencyBalance {
   availableCents: number;
   reservedCents: number;

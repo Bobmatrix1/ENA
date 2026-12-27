@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Bell,
   GitFork,
+  GraduationCap,
   LayoutDashboard,
   LifeBuoy,
   LogOut,
@@ -29,6 +30,7 @@ const NAV_ITEMS = [
   { to: '/referrals', label: 'Referrals', icon: Users },
   { to: '/wallet', label: 'Wallet', icon: Wallet },
   { to: '/auto-pool', label: 'Auto Pool', icon: Waves },
+  { to: '/skill-acquisition', label: 'Skill Acquisition', icon: GraduationCap },
   { to: '/transactions', label: 'Transactions', icon: ArrowDownUp },
   { to: '/withdrawals', label: 'Withdrawals', icon: ArrowUpRight },
   { to: '/profile', label: 'Profile', icon: User },
@@ -178,6 +180,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               <GitFork className="h-4 w-4 shrink-0" />
               <span>Matrix Tree</span>
+            </NavLink>
+            <NavLink
+              to="/admin/skills"
+              className={({ isActive }) =>
+                cx(
+                  'flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-all',
+                  isActive
+                    ? 'bg-gradient-to-r from-burgundy/30 to-dusty-rose/20 text-burgundy dark:text-dusty-rose border border-gold/45'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-burgundy/5 dark:hover:bg-white/10 border border-transparent'
+                )
+              }
+            >
+              <GraduationCap className="h-4 w-4 shrink-0" />
+              <span>Skill Training</span>
             </NavLink>
             <NavLink
               to="/admin"

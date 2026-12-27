@@ -11,6 +11,7 @@ import type {
   WalletDoc,
 } from '../types/domain';
 import { AUTO_POOL_RESERVE_BPS, TOTAL_BPS } from '../config/autoPool';
+import { planReferralPointsReversal, writePointsReversalInTx } from './pointsService';
 
 interface CommissionRefundItem {
   ancestorUid: string;
@@ -147,6 +148,11 @@ export async function executeRefundClawbackInTx(
   const mainIdemKey = makeIdempotencyKey('dep_refund', payment.providerPaymentId);
   const activated = plan.activated;
 
+  // All transaction reads up front (points reversal + ledger idempotency/wallet).
+  const pointsReversal = activated
+    ? await planReferralPointsReversal(tx, payment.uid, nowIso)
+    : null;
+
   // 1) Main reversal ledger entry (reads its own idempotency + wallet first).
   const revRes = await postLedgerTransactionInTx(tx, {
     uid: payment.uid,
@@ -183,6 +189,8 @@ export async function executeRefundClawbackInTx(
         },
     nowIso,
   });
+  if (pointsReversal) writePointsReversalInTx(tx, pointsReversal);
+
   // 2) Clawback paid referral commissions from upline available balances.
   let clawedBackCents = 0;
   for (const c of plan.commissions) {

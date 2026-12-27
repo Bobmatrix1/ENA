@@ -10,6 +10,9 @@ import { ForgotPasswordPage, LoginPage, RegisterPage } from './pages/AuthPages';
 import { DashboardPage } from './pages/DashboardPage';
 import { MatrixPage } from './pages/MatrixPage';
 import { ProfilePage } from './pages/ProfilePage';
+import { AdminSkillAcquisitionPage } from './pages/AdminSkillAcquisitionPage';
+import { SkillAcquisitionPage } from './pages/SkillAcquisitionPage';
+import { VerifyCertificatePage } from './pages/VerifyCertificatePage';
 import { ReferralsPage } from './pages/ReferralsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SupportPage } from './pages/SupportPage';
@@ -76,10 +79,12 @@ function ReloadHomeRedirect() {
   useEffect(() => {
     if (redirectHandled || loading) return;
     redirectHandled = true;
+    const PUBLIC_LANDING_PATHS = ['/join-community/', '/verify-certificate/'];
     if (
       firebaseUser &&
       INITIAL_PATH !== '/' &&
-      !PUBLIC_AUTH_PATHS.includes(INITIAL_PATH)
+      !PUBLIC_AUTH_PATHS.includes(INITIAL_PATH) &&
+      !PUBLIC_LANDING_PATHS.some((p) => INITIAL_PATH.startsWith(p))
     ) {
       navigate('/', { replace: true });
     }
@@ -104,6 +109,9 @@ export function App() {
             <Route path="/referrals" element={<ProtectedRoute><ReferralsPage /></ProtectedRoute>} />
             <Route path="/wallet" element={<ProtectedRoute><WalletPage /></ProtectedRoute>} />
             <Route path="/auto-pool" element={<ProtectedRoute><AutoPoolPage /></ProtectedRoute>} />
+            <Route path="/skill-acquisition" element={<ProtectedRoute><SkillAcquisitionPage /></ProtectedRoute>} />
+            <Route path="/join-community/:inviteCode" element={<ProtectedRoute><SkillAcquisitionPage /></ProtectedRoute>} />
+            <Route path="/verify-certificate/:certificateNumber" element={<VerifyCertificatePage />} />
             <Route path="/transactions" element={<ProtectedRoute><TransactionsPage /></ProtectedRoute>} />
             <Route path="/withdrawals" element={<ProtectedRoute><WithdrawalsPage /></ProtectedRoute>} />
             <Route path="/profile" element={<ProtectedRoute><ProfilePage /></ProtectedRoute>} />
@@ -114,6 +122,14 @@ export function App() {
               element={
                 <ProtectedRoute adminOnly>
                   <AdminPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/admin/skills"
+              element={
+                <ProtectedRoute adminOnly>
+                  <AdminSkillAcquisitionPage />
                 </ProtectedRoute>
               }
             />

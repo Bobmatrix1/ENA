@@ -17,6 +17,7 @@ import type {
 import type { DbAdapter } from './firestoreAdapter';
 import { postLedgerTransactionInTx } from './ledgerService';
 import { executeRefundClawbackInTx, planRefundClawback } from './refundService';
+import { syncCommunitiesForReferredUser } from './skillSyncService';
 import { createNotification, createNotificationInTx } from './notificationService';
 import type { NowPaymentsClient } from './nowpaymentsClient';
 
@@ -559,6 +560,9 @@ export async function processNowPaymentsDepositWebhook(
   });
 
   await logEvent(true, txResult.outcome, txResult.message);
+  if (authoritativeStatus === 'refunded' && txResult.outcome === 'processed' && txResult.payment) {
+    await syncCommunitiesForReferredUser(db, txResult.payment.uid);
+  }
   return {
     httpStatus: 200,
     outcome: txResult.outcome,

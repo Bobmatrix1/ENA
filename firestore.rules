@@ -212,6 +212,53 @@ service cloud.firestore {
       allow write: if false;
     }
 
+    // Skill Acquisition & Community Learning (server-authoritative, client deny-all writes)
+    match /skills/{skillId} {
+      allow read: if isAuthenticated();
+      allow write: if false;
+    }
+
+    match /communities/{communityId} {
+      allow read: if isAdmin() || resource.data.leaderId == request.auth.uid
+        || exists(/databases/$(database)/documents/communityMembers/$(communityId + '_' + request.auth.uid));
+      allow write: if false;
+    }
+
+    match /communityMembers/{membershipId} {
+      allow read: if isAdmin() || resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /communityPointContributions/{contributionId} {
+      allow read: if isAdmin() || resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /communityQualificationEvents/{eventId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /pointsLedger/{entryId} {
+      allow read: if isAdmin() || resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /tutorAssignments/{assignmentId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    match /trainingRecords/{recordId} {
+      allow read: if isAdmin() || resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
+    match /certificates/{certificateId} {
+      allow read: if isAdmin() || resource.data.userId == request.auth.uid;
+      allow write: if false;
+    }
+
     // Default deny everything else
     match /{document=**} {
       allow read, write: if false;

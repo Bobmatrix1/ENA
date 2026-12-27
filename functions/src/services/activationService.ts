@@ -13,6 +13,7 @@ import { createNotificationInTx } from './notificationService';
 import { createEmptyWallet, postLedgerTransactionInTx } from './ledgerService';
 import { resolveUserByTarget } from './userLookup';
 import { postReserveInTx } from './autoPoolService';
+import { planReferralPointsAward, writePointsAwardInTx } from './pointsService';
 import type { DbAdapter, TxContext } from './firestoreAdapter';
 
 export const ACTIVATION_COST_CENTS = 2000; // $20 one-time account activation
@@ -229,7 +230,16 @@ export async function activateAccount(
       );
     }
 
-    // All commission-chain and pool-finance reads happen before any writes.
+    // All reads before writes (commissions, pool finance, points ledger).
+    const pointsPlan = ref
+      ? await planReferralPointsAward(
+          tx,
+          ref.sponsorId,
+          user.uid,
+          makeIdempotencyKey('activate_account', user.uid),
+          nowIso
+        )
+      : null;
     const depositConsumed = Math.min(ACTIVATION_COST_CENTS, currentWallet.depositFundedCents ?? 0);
     const bonusConsumed = ACTIVATION_COST_CENTS - depositConsumed;
     const commissions = await planReferralCommissions(tx, currentUser, nowIso, depositConsumed);
@@ -323,6 +333,7 @@ export async function activateAccount(
     }
 
     writeCommissionJournals(tx, currentUser, commissions, nowIso);
+    if (pointsPlan) writePointsAwardInTx(tx, pointsPlan);
 
     // Only real verified deposits count as membership revenue for the Auto Pool reserve.
     // Admin-funded (non-cash) activations contribute $0 to net revenue and reserve.

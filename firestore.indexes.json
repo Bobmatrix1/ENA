@@ -183,6 +183,30 @@
         { "fieldPath": "transactionType", "order": "ASCENDING" },
         { "fieldPath": "sourceReference", "order": "ASCENDING" }
       ]
+    },
+    {
+      "collectionGroup": "communityPointContributions",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "communityId", "order": "ASCENDING" },
+        { "fieldPath": "userId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "communityMembers",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "communityId", "order": "ASCENDING" },
+        { "fieldPath": "selectedSkillId", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "certificates",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "userId", "order": "ASCENDING" },
+        { "fieldPath": "communityId", "order": "ASCENDING" }
+      ]
     }
   ],
   "fieldOverrides": []
