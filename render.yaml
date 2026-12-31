@@ -8,7 +8,7 @@ services:
     runtime: node
     region: oregon
     plan: free
-    buildCommand: npm --prefix functions ci && npm --prefix functions run build
+    buildCommand: npm --prefix functions ci --include=dev && npm --prefix functions run build
     startCommand: node functions/lib/server.js
     healthCheckPath: /api/health
     envVars:
