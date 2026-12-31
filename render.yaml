@@ -1,11 +1,13 @@
-# Render Blueprint for the ENA backend API + scheduled reconciliation.
+# Render Blueprint for the ENA backend API (free tier for initial hosting).
 # Deploy this alongside the Vercel-hosted React frontend.
+# Note: Free web services sleep after 15 min of inactivity (~1 min wake).
+# Switch plan to "starter" before accepting live payments so IPNs are never delayed.
 services:
   - type: web
     name: ena-api
     runtime: node
     region: oregon
-    plan: starter # Avoid free-tier sleep so NOWPayments IPNs are never delayed
+    plan: free
     buildCommand: npm --prefix functions ci && npm --prefix functions run build
     startCommand: node functions/lib/server.js
     healthCheckPath: /api/health
@@ -42,24 +44,3 @@ services:
         generateValue: true
       - key: CRON_SECRET
         generateValue: true
-
-  - type: cron
-    name: ena-reconciliation
-    runtime: node
-    plan: starter
-    schedule: "0 */6 * * *"
-    buildCommand: "true"
-    startCommand: >
-      curl -fsS -X POST "https://$API_ORIGIN/internal/reconcile"
-      -H "Authorization: Bearer $CRON_SECRET"
-    envVars:
-      - key: API_ORIGIN
-        fromService:
-          type: web
-          name: ena-api
-          envVarKey: RENDER_EXTERNAL_HOSTNAME
-      - key: CRON_SECRET
-        fromService:
-          type: web
-          name: ena-api
-          envVarKey: CRON_SECRET
