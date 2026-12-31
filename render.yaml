@@ -1,4 +1,4 @@
-# Render Blueprint for the ENA backend API.
+# Render Blueprint for the ENA backend API + scheduled reconciliation.
 # Deploy this alongside the Vercel-hosted React frontend.
 services:
   - type: web
@@ -43,17 +43,23 @@ services:
       - key: CRON_SECRET
         generateValue: true
 
-jobs:
-  - name: ena-reconciliation
+  - type: cron
+    name: ena-reconciliation
     runtime: node
+    plan: starter
     schedule: "0 */6 * * *"
     buildCommand: "true"
     startCommand: >
-      curl -fsS -X POST "$RENDER_EXTERNAL_URL/internal/reconcile"
+      curl -fsS -X POST "https://$API_ORIGIN/internal/reconcile"
       -H "Authorization: Bearer $CRON_SECRET"
     envVars:
+      - key: API_ORIGIN
+        fromService:
+          type: web
+          name: ena-api
+          envVarKey: RENDER_EXTERNAL_HOSTNAME
       - key: CRON_SECRET
         fromService:
           type: web
           name: ena-api
-          envVar: CRON_SECRET
+          envVarKey: CRON_SECRET
