@@ -24,6 +24,8 @@ services:
         sync: false # e.g. https://your-app.vercel.app,http://localhost:5173,http://127.0.0.1:5173
       - key: PUBLIC_API_BASE_URL
         sync: false # e.g. https://ena-api.onrender.com/api
+      - key: PUBLIC_APP_URL
+        sync: false # e.g. https://your-app.vercel.app (invite + certificate verification links)
       - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false # Paste contents of functions/service-account.json
       - key: NOWPAYMENTS_API_KEY
@@ -51,4 +53,7 @@ jobs:
       -H "Authorization: Bearer $CRON_SECRET"
     envVars:
       - key: CRON_SECRET
-        sync: false # Must match the CRON_SECRET on ena-api
+        fromService:
+          type: web
+          name: ena-api
+          envVar: CRON_SECRET
